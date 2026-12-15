@@ -34,17 +34,35 @@ export const TalentEarningsTab: React.FC = () => {
         new Set([authUserId, artistProfile?.id].filter(Boolean))
       );
 
-      const { data, error } = await supabase
+      const orFilter = targetArtistIds.length > 0
+        ? `artist_id.in.(${targetArtistIds.join(',')}),client_id.eq.${authUserId}`
+        : `client_id.eq.${authUserId}`;
+
+      let { data, error } = await supabase
         .from('bookings')
         .select('*')
-        .or(`artist_id.in.(${targetArtistIds.join(',')}),client_id.eq.${authUserId}`)
-        .eq('is_deleted', false)
+        .or(orFilter)
         .order('created_at', { ascending: false });
 
+      if (error && targetArtistIds.length > 0) {
+        const fallback = await supabase
+          .from('bookings')
+          .select('*')
+          .in('artist_id', targetArtistIds)
+          .order('created_at', { ascending: false });
+
+        data = fallback.data;
+        error = fallback.error;
+      }
+
       if (error) throw error;
-      setBookings(data || []);
+      const safeData = Array.isArray(data)
+        ? data.filter((b: Booking & { is_deleted?: boolean }) => !b?.is_deleted)
+        : [];
+      setBookings(safeData);
     } catch (err) {
       console.error('Error loading earnings data:', err);
+      setBookings([]);
     } finally {
       setLoading(false);
     }
@@ -63,18 +81,19 @@ export const TalentEarningsTab: React.FC = () => {
   }
 
   const PLATFORM_FEE_RATE = 0.33;
+  const safeBookings = Array.isArray(bookings) ? bookings : [];
 
-  const grossEscrow = bookings
+  const grossEscrow = safeBookings
     .filter((b) => ['confirmed', 'accepted', 'checked_in'].includes(b.status) || b.deposit_paid)
     .reduce((sum, b) => sum + (b.total_price || b.total_amount || 0), 0);
   const netEscrow = grossEscrow * (1 - PLATFORM_FEE_RATE);
 
-  const grossCompleted = bookings
+  const grossCompleted = safeBookings
     .filter((b) => b.status === 'completed' || b.balance_paid || !!b.completed_at)
     .reduce((sum, b) => sum + (b.total_price || b.total_amount || 0), 0);
   const netCompleted = grossCompleted * (1 - PLATFORM_FEE_RATE);
 
-  const grossLifetime = bookings
+  const grossLifetime = safeBookings
     .filter((b) => ['confirmed', 'accepted', 'completed', 'fully_paid'].includes(b.status))
     .reduce((sum, b) => sum + (b.total_price || b.total_amount || 0), 0);
   const netLifetime = grossLifetime * (1 - PLATFORM_FEE_RATE);
@@ -159,7 +178,7 @@ export const TalentEarningsTab: React.FC = () => {
           </span>
         </div>
 
-        {bookings.length === 0 ? (
+        {safeBookings.length === 0 ? (
           <div className="py-16 text-center space-y-2">
             <Wallet className="w-10 h-10 text-zinc-300 mx-auto animate-pulse" />
             <p className="text-sm font-medium text-ink">No bookings or payouts yet</p>
@@ -167,7 +186,7 @@ export const TalentEarningsTab: React.FC = () => {
           </div>
         ) : (
           <div className="divide-y divide-line">
-            {bookings.map((b) => {
+            {safeBookings.map((b) => {
               const grossAmount = b.total_price || b.total_amount || 0;
               const platformFee = grossAmount * PLATFORM_FEE_RATE;
               const netAmount = grossAmount - platformFee;

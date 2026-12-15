@@ -1,0 +1,1 @@
+All app code lives inside the project/ folder (project/src and project/supabase). Never delete, simplify, or rewrite existing working features, Supabase queries, or Tailwind styles unless explicitly asked. Make minimal, surgical edits only to the exact lines needed.

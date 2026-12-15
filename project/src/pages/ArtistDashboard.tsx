@@ -82,7 +82,7 @@ export default function ArtistDashboard() {
   const navigate = useNavigate();
   const [bookings, setBookings] = useState<BookingWithHost[]>([]);
   const [openGigs, setOpenGigs] = useState<Gig[]>([]);
-  const [userPitches, setUserPitches] = useState>(new Map());
+  const [userPitches, setUserPitches] = useState<Map<string, UserPitch>>(new Map());
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>('all');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -136,8 +136,9 @@ export default function ArtistDashboard() {
       if (bookingsErr) {
         console.error('Error fetching bookings:', bookingsErr);
         setBookings([]);
-      } else if (rawBookings) {
-        const activeBookings = rawBookings.filter((b) => !b.is_deleted);
+      } else {
+        const safeRawBookings = Array.isArray(rawBookings) ? rawBookings : [];
+        const activeBookings = safeRawBookings.filter((b) => !b.is_deleted);
         let processedBookings = activeBookings;
         const hostIds = Array.from(
           new Set(activeBookings.map((b) => b.host_id || b.client_id).filter(Boolean))
@@ -152,9 +153,8 @@ export default function ArtistDashboard() {
             .in('booking_id', bookingIds)
             .eq('reviewer_id', authUserId);
 
-          if (existingReviews) {
-            reviewedBookingIds = new Set(existingReviews.map((r) => r.booking_id));
-          }
+          const safeExistingReviews = Array.isArray(existingReviews) ? existingReviews : [];
+          reviewedBookingIds = new Set(safeExistingReviews.map((r) => r.booking_id));
         }
 
         if (hostIds.length > 0) {
@@ -163,7 +163,8 @@ export default function ArtistDashboard() {
             .select('id, full_name, email, avatar_url, location')
             .in('id', hostIds);
 
-          const profileMap = new Map((profileRecords || []).map((p) => [p.id, p]));
+          const safeProfileRecords = Array.isArray(profileRecords) ? profileRecords : [];
+          const profileMap = new Map(safeProfileRecords.map((p) => [p.id, p]));
 
           processedBookings = activeBookings.map((b) => {
             const p = profileMap.get(b.host_id) || profileMap.get(b.client_id) || b.host || null;
@@ -185,7 +186,7 @@ export default function ArtistDashboard() {
           });
         }
 
-        setBookings(processedBookings as BookingWithHost[]);
+        setBookings(Array.isArray(processedBookings) ? (processedBookings as BookingWithHost[]) : []);
       }
 
       // Fetch Open Gigs for Talent Dashboard Feed
@@ -196,14 +197,18 @@ export default function ArtistDashboard() {
         .order('created_at', { ascending: false })
         .limit(6);
 
-      if (gigData && gigData.length > 0) {
-        const gigHostIds = Array.from(new Set(gigData.map((g) => g.host_id)));
-        const { data: gigHosts } = await supabase
-          .from('profiles')
-          .select('id, full_name, avatar_url')
-          .in('id', gigHostIds);
+      if (Array.isArray(gigData) && gigData.length > 0) {
+        const gigHostIds = Array.from(new Set(gigData.map((g) => g.host_id).filter(Boolean)));
+        let gigHostMap = new Map();
+        if (gigHostIds.length > 0) {
+          const { data: gigHosts } = await supabase
+            .from('profiles')
+            .select('id, full_name, avatar_url')
+            .in('id', gigHostIds);
 
-        const gigHostMap = new Map((gigHosts || []).map((h) => [h.id, h]));
+          const safeGigHosts = Array.isArray(gigHosts) ? gigHosts : [];
+          gigHostMap = new Map(safeGigHosts.map((h) => [h.id, h]));
+        }
 
         setOpenGigs(
           gigData.map((g) => ({
@@ -221,7 +226,7 @@ export default function ArtistDashboard() {
         .select('gig_id, status, proposed_rate')
         .eq('artist_id', authUserId);
 
-      if (pitchData) {
+      if (Array.isArray(pitchData)) {
         const pitchMap = new Map<string, UserPitch>();
         pitchData.forEach((p) => {
           pitchMap.set(p.gig_id, p as UserPitch);
@@ -232,6 +237,7 @@ export default function ArtistDashboard() {
     } catch (err) {
       console.error('Error loading artist dashboard data:', err);
       setBookings([]);
+      setOpenGigs([]);
     } finally {
       setLoading(false);
     }
@@ -267,23 +273,28 @@ export default function ArtistDashboard() {
     };
   }, [profile?.id, loadDashboardData]);
 
+  const safeBookings = Array.isArray(bookings) ? bookings : [];
+  const safeOpenGigs = Array.isArray(openGigs) ? openGigs : [];
+  const safeSelectedBookingIds = Array.isArray(selectedBookingIds) ? selectedBookingIds : [];
+
   const toggleSelectBooking = (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    setSelectedBookingIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    setSelectedBookingIds((prev) => {
+      const safePrev = Array.isArray(prev) ? prev : [];
+      return safePrev.includes(id) ? safePrev.filter((item) => item !== id) : [...safePrev, id];
+    });
   };
 
-  const filtered = filter === 'all' ? bookings : bookings.filter((b) => b.status === filter);
+  const filtered = filter === 'all' ? safeBookings : safeBookings.filter((b) => b.status === filter);
 
   const toggleSelectAll = () => {
     const allFilteredIds = filtered.map((b) => b.id);
-    const areAllSelected = allFilteredIds.every((id) => selectedBookingIds.includes(id));
+    const areAllSelected = allFilteredIds.every((id) => safeSelectedBookingIds.includes(id));
 
     if (areAllSelected) {
-      setSelectedBookingIds((prev) => prev.filter((id) => !allFilteredIds.includes(id)));
+      setSelectedBookingIds((prev) => (Array.isArray(prev) ? prev : []).filter((id) => !allFilteredIds.includes(id)));
     } else {
-      setSelectedBookingIds((prev) => Array.from(new Set([...prev, ...allFilteredIds])));
+      setSelectedBookingIds((prev) => Array.from(new Set([...(Array.isArray(prev) ? prev : []), ...allFilteredIds])));
     }
   };
 
@@ -299,8 +310,8 @@ export default function ArtistDashboard() {
 
     setIsDeleting(true);
     try {
-      setBookings((prev) => prev.filter((b) => !idsToDelete.includes(b.id)));
-      setSelectedBookingIds((prev) => prev.filter((id) => !idsToDelete.includes(id)));
+      setBookings((prev) => (Array.isArray(prev) ? prev : []).filter((b) => !idsToDelete.includes(b.id)));
+      setSelectedBookingIds((prev) => (Array.isArray(prev) ? prev : []).filter((id) => !idsToDelete.includes(id)));
 
       if (selectedBooking && idsToDelete.includes(selectedBooking.id)) {
         setSelectedBooking(null);
@@ -446,7 +457,7 @@ export default function ArtistDashboard() {
   };
 
   const artistConfirmBooking = async (bookingId: string) => {
-    const targetBooking = bookings.find((b) => b.id === bookingId);
+    const targetBooking = safeBookings.find((b) => b.id === bookingId);
     
     const isRemainingBalancePayment = 
       targetBooking?.deposit_paid || 
@@ -516,26 +527,26 @@ export default function ArtistDashboard() {
   };
 
   const counts = {
-    all: bookings.length,
-    pending: bookings.filter((b) => b.status === 'pending').length,
-    pending_verification: bookings.filter((b) => b.status === 'pending_verification').length,
-    confirmed: bookings.filter((b) => b.status === 'confirmed' || b.deposit_paid).length,
-    accepted: bookings.filter((b) => b.status === 'accepted').length,
-    declined: bookings.filter((b) => b.status === 'declined').length,
-    completed: bookings.filter((b) => b.status === 'completed' || b.completed_at).length,
+    all: safeBookings.length,
+    pending: safeBookings.filter((b) => b.status === 'pending').length,
+    pending_verification: safeBookings.filter((b) => b.status === 'pending_verification').length,
+    confirmed: safeBookings.filter((b) => b.status === 'confirmed' || b.deposit_paid).length,
+    accepted: safeBookings.filter((b) => b.status === 'accepted').length,
+    declined: safeBookings.filter((b) => b.status === 'declined').length,
+    completed: safeBookings.filter((b) => b.status === 'completed' || b.completed_at).length,
   };
 
-  const totalEarnings = bookings
+  const totalEarnings = safeBookings
     .filter((b) => b.status === 'confirmed' || b.status === 'accepted' || b.status === 'completed' || b.status === 'fully_paid')
     .reduce((sum, b) => sum + (b.total_price || b.total_amount || 0), 0);
   
-  const depositedAmount = bookings
+  const depositedAmount = safeBookings
     .filter((b) => b.deposit_paid)
     .reduce((sum, b) => sum + (b.deposit_amount || 0), 0);
 
   if (loading) return <div className="flex items-center justify-center min-h-screen"><Loader2 className="w-6 h-6 text-ink animate-spin" /></div>;
 
-  const allFilteredSelected = filtered.length > 0 && filtered.every((b) => selectedBookingIds.includes(b.id));
+  const allFilteredSelected = filtered.length > 0 && filtered.every((b) => safeSelectedBookingIds.includes(b.id));
 
   return (
     <div className="min-h-screen bg-paper">
@@ -574,13 +585,13 @@ export default function ArtistDashboard() {
             </Link>
           </div>
 
-          {openGigs.length === 0 ? (
+          {safeOpenGigs.length === 0 ? (
             <div className="border border-dashed border-line bg-paper p-6 text-center text-xs text-ink-400">
               No open gig calls posted at the moment. Check back soon!
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {openGigs.map((gig) => {
+              {safeOpenGigs.map((gig) => {
                 const existingPitch = userPitches.get(gig.id);
 
                 return (
@@ -683,13 +694,13 @@ export default function ArtistDashboard() {
                 {allFilteredSelected ? 'Deselect All' : 'Select All'}
               </button>
 
-              {selectedBookingIds.length > 0 && (
+              {safeSelectedBookingIds.length > 0 && (
                 <button
-                  onClick={(e) => handleDeleteBookings(selectedBookingIds, e)}
+                  onClick={(e) => handleDeleteBookings(safeSelectedBookingIds, e)}
                   disabled={isDeleting}
                   className="bg-red-600 hover:bg-red-700 text-white text-xs font-semibold px-3 py-1.5 rounded inline-flex items-center gap-1.5 transition-colors shadow-xs">
                   {isDeleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                  Delete Selected ({selectedBookingIds.length})
+                  Delete Selected ({safeSelectedBookingIds.length})
                 </button>
               )}
             </div>
@@ -703,14 +714,14 @@ export default function ArtistDashboard() {
           /* Booking Card List */
           filtered.length === 0 ? (
             <EmptyState icon={<Calendar className="w-8 h-8" />}
-              title={bookings.length === 0 ? "No booking requests yet" : "No requests match this filter"}
-              message={bookings.length === 0 ? "When hosts send you booking requests, they'll appear here." : "Try a different filter."}
-              actionLabel={bookings.length === 0 ? "Edit Your Profile" : undefined}
-              actionTo={bookings.length === 0 ? "/artist-profile/edit" : undefined} />
+              title={safeBookings.length === 0 ? "No booking requests yet" : "No requests match this filter"}
+              message={safeBookings.length === 0 ? "When hosts send you booking requests, they'll appear here." : "Try a different filter."}
+              actionLabel={safeBookings.length === 0 ? "Edit Your Profile" : undefined}
+              actionTo={safeBookings.length === 0 ? "/artist-profile/edit" : undefined} />
           ) : (
             <div className="space-y-6">
               {filtered.map((booking) => {
-                const isSelected = selectedBookingIds.includes(booking.id);
+                const isSelected = safeSelectedBookingIds.includes(booking.id);
                 const isPendingVerification = booking.status === 'pending_verification';
                 const isCompleted = booking.status === 'completed' || !!booking.completed_at;
 
