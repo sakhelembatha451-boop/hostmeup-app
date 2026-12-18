@@ -249,13 +249,24 @@ export default function AdminInboxPage() {
         .getPublicUrl(filePath);
 
       const audioUrl = publicUrlData.publicUrl;
+      const rawContent = `[VOICE_NOTE]${audioUrl}`;
 
-      await sendMessage(
-        selectedConv.id, 
-        profile.id, 
-        `[VOICE_NOTE]${audioUrl}`, 
-        selectedConv.user?.id || selectedConv.user_id
-      );
+      const { error: insertError } = await supabase.from('messages').insert([
+        {
+          conversation_id: selectedConv.id,
+          sender_id: profile.id,
+          recipient_id: selectedConv.user?.id || selectedConv.user_id,
+          body: rawContent,
+          content: rawContent,
+        },
+      ]);
+
+      if (insertError) throw insertError;
+
+      await supabase
+        .from('conversations')
+        .update({ updated_at: new Date().toISOString() })
+        .eq('id', selectedConv.id);
 
       setAudioBlob(null);
       setRecordingTime(0);
@@ -613,8 +624,9 @@ export default function AdminInboxPage() {
                         messages.map((msg) => {
                           const isOwn = msg.sender_id === profile?.id;
                           const isSelected = selectedMsgIds.includes(msg.id);
-                          const isVoiceNote = msg.body?.startsWith('[VOICE_NOTE]');
-                          const voiceUrl = isVoiceNote ? msg.body.replace('[VOICE_NOTE]', '') : '';
+                          const rawTextContent = (msg as any).content || msg.body || '';
+                          const isVoiceNote = rawTextContent.startsWith('[VOICE_NOTE]');
+                          const voiceUrl = isVoiceNote ? rawTextContent.replace('[VOICE_NOTE]', '') : '';
 
                           return (
                             <div key={msg.id} className={`group flex items-start gap-2 ${isOwn ? 'justify-end' : 'justify-start'}`}>
@@ -632,7 +644,7 @@ export default function AdminInboxPage() {
                                         <audio controls src={voiceUrl} className="max-w-[200px] h-8" />
                                       </div>
                                     ) : (
-                                      msg.body
+                                      rawTextContent
                                     )}
                                   </div>
 
