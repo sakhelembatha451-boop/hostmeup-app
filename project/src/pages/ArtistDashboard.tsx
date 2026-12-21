@@ -27,7 +27,8 @@ type BookingWithHost = Booking & {
   deposit_paid?: boolean;
   balance_paid?: boolean;
   is_arrival_verified?: boolean;
-  is_deleted?: boolean;
+  deleted_by_host?: boolean;
+  deleted_by_artist?: boolean;
   notes?: string | null;
   special_requests?: string | null;
   verification_pin?: string | null;
@@ -131,6 +132,7 @@ export default function ArtistDashboard() {
         .from('bookings')
         .select('*')
         .or(`artist_id.in.(${targetArtistIds.join(',')}),client_id.eq.${authUserId}`)
+        .eq('deleted_by_artist', false)
         .order('created_at', { ascending: false });
 
       if (bookingsErr) {
@@ -138,7 +140,7 @@ export default function ArtistDashboard() {
         setBookings([]);
       } else {
         const safeRawBookings = Array.isArray(rawBookings) ? rawBookings : [];
-        const activeBookings = safeRawBookings.filter((b) => !b.is_deleted);
+        const activeBookings = safeRawBookings.filter((b) => !b.deleted_by_artist);
         let processedBookings = activeBookings;
         const hostIds = Array.from(
           new Set(activeBookings.map((b) => b.host_id || b.client_id).filter(Boolean))
@@ -319,16 +321,12 @@ export default function ArtistDashboard() {
 
       const { error } = await supabase
         .from('bookings')
-        .update({ is_deleted: true })
+        .update({ deleted_by_artist: true })
         .in('id', idsToDelete);
 
       if (error) {
-        const hardDelete = await supabase
-          .from('bookings')
-          .delete()
-          .in('id', idsToDelete);
-
-        if (hardDelete.error) throw hardDelete.error;
+        console.error('Error soft-deleting booking(s):', error);
+        throw error;
       }
     } catch (err: any) {
       console.error('Error deleting booking(s):', err);

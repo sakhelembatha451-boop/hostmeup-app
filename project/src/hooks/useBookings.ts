@@ -22,7 +22,7 @@ export function useBookings() {
       const { data, error: fetchError } = await supabase
         .from('bookings')
         .select('*')
-        .or(`host_id.eq.${profile.id},client_id.eq.${profile.id},artist_id.eq.${profile.id}`)
+        .or(`and(host_id.eq.${profile.id},deleted_by_host.eq.false),and(client_id.eq.${profile.id},deleted_by_host.eq.false),and(artist_id.eq.${profile.id},deleted_by_artist.eq.false)`)
         .order('created_at', { ascending: false });
 
       if (fetchError) throw fetchError;

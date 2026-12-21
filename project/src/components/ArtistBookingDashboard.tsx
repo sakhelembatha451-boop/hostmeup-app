@@ -70,6 +70,7 @@ export default function ArtistBookingDashboard() {
           client_profile:profiles!client_id(full_name, email, avatar_url)
         `)
         .eq('artist_id', user.id)
+        .eq('deleted_by_artist', false)
         .order('created_at', { ascending: false });
 
       if (fetchErr) throw fetchErr;

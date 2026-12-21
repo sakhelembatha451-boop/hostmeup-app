@@ -114,6 +114,8 @@ export interface Booking {
   is_arrival_verified?: boolean;
   arrival_verified_at?: string | null;
   completed_at?: string | null;
+  deleted_by_host?: boolean;
+  deleted_by_artist?: boolean;
   created_at?: string;
   updated_at?: string;
   artist?: {

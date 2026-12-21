@@ -146,6 +146,7 @@ export default function HostDashboard() {
         .from('bookings')
         .select('*')
         .or(`host_id.eq.${profile.id},client_id.eq.${profile.id}`)
+        .eq('deleted_by_host', false)
         .order('created_at', { ascending: false });
 
       if (!error && data) {
@@ -392,11 +393,12 @@ export default function HostDashboard() {
     try {
       const { error } = await supabase
         .from('bookings')
-        .delete()
+        .update({ deleted_by_host: true })
         .in('id', idsToDelete);
 
       if (error) {
-        console.error('Error deleting bookings:', error);
+        console.error('Error soft-deleting bookings:', error);
+        throw error;
       }
 
       setSelectedBookingIds((prev) => prev.filter((id) => !idsToDelete.includes(id)));
