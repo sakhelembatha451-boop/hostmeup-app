@@ -155,7 +155,7 @@ export default function AdminInboxPage() {
       if (error) throw error;
       const currentUserId = profile?.id ?? '';
       const filteredMessages = ((data as Message[]) || []).filter(
-        (m) => !m.deleted_for_users?.includes(currentUserId)
+        (m) => m.sender_id === currentUserId || !m.deleted_for_users?.includes(currentUserId)
       );
       setMessages(filteredMessages);
     } catch (err) {
