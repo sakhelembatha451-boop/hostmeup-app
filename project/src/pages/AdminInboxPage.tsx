@@ -155,7 +155,7 @@ export default function AdminInboxPage() {
       if (error) throw error;
       const currentUserId = profile?.id ?? '';
       const filteredMessages = ((data as Message[]) || []).filter(
-        (m) => m.sender_id === currentUserId || !m.deleted_for_users?.includes(currentUserId)
+        (m) => !m.deleted_for_users?.includes(currentUserId)
       );
       setMessages(filteredMessages);
     } catch (err) {
@@ -323,6 +323,8 @@ export default function AdminInboxPage() {
             .eq('conversation_id', convId);
         }
       }
+      // Re-fetch so the soft-deleted conversation stays hidden across refreshes
+      loadConversations();
       // Hide the item from the current user; it remains visible for the other participant
       setConversations((prev) => prev.filter((c) => !selectedConvIds.includes(c.id)));
       if (selectedConv && selectedConvIds.includes(selectedConv.id)) {
