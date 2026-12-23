@@ -94,7 +94,9 @@ export async function sendMessage(
     const { error } = await supabase.from('messages').insert({
       conversation_id: conversationId,
       sender_id: senderId,
-      message: messageText,
+         body: messageText,
+   content: messageText,
+
       created_at: new Date().toISOString(),
     });
 

@@ -141,7 +141,10 @@ export const InboxPage: React.FC<InboxPageProps> = ({
 
       if (convError) throw convError;
 
-      if (!convs || convs.length === 0) {
+      // Hide conversations where the current user has marked them as deleted
+      const filteredConvs = convs.filter((c) => !c.deleted_for_users?.includes(profile.id ?? ''));
+
+      if (!filteredConvs || filteredConvs.length === 0) {
         setConversations([]);
         if (effectiveUserId) {
           setSelectedRecipientId(effectiveUserId);
@@ -152,7 +155,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
 
       const userIds = Array.from(
         new Set(
-          convs
+          filteredConvs
             .flatMap((c) => [c.user_id, c.participant1_id, c.participant2_id])
             .filter((id): id is string => Boolean(id))
         )
@@ -170,7 +173,7 @@ export const InboxPage: React.FC<InboxPageProps> = ({
         }
       }
 
-      const mappedConversations = convs.map((c) => {
+      const mappedConversations = filteredConvs.map((c) => {
         let otherUserId = c.user_id;
 
         if (c.participant1_id && c.participant1_id !== profile.id) {
@@ -289,7 +292,11 @@ export const InboxPage: React.FC<InboxPageProps> = ({
         .order('created_at', { ascending: true });
 
       if (error) throw error;
-      setMessages((data as Message[]) || []);
+      const currentUserId = profile?.id ?? '';
+      const filteredMessages = ((data as Message[]) || []).filter(
+        (m) => !m.deleted_for_users?.includes(currentUserId)
+      );
+      setMessages(filteredMessages);
 
       if (profile) {
         const unreadIds = (data || [])
@@ -547,12 +554,15 @@ export const InboxPage: React.FC<InboxPageProps> = ({
     if (!confirm('Are you sure you want to delete the selected conversations?')) return;
 
     try {
-      const { error } = await supabase
-        .from('conversations')
-        .update({ deleted_by_user: true })
-        .in('id', selectedConvIds);
+      const currentUserId = profile?.id ?? null;
+      if (currentUserId) {
+        const { error } = await supabase
+          .from('conversations')
+          .update({ deleted_for_users: [currentUserId] })
+          .in('id', selectedConvIds);
 
-      if (error) throw error;
+        if (error) throw error;
+      }
 
       if (selectedConv && selectedConvIds.includes(selectedConv.id)) {
         setSelectedConv(null);
@@ -570,12 +580,15 @@ export const InboxPage: React.FC<InboxPageProps> = ({
 
     setDeletingMsgs(true);
     try {
-      const { error } = await supabase
-        .from('messages')
-        .delete()
-        .in('id', idsToDelete);
+      const currentUserId = profile?.id ?? null;
+      if (currentUserId) {
+        const { error } = await supabase
+          .from('messages')
+          .update({ deleted_for_users: [currentUserId] })
+          .in('id', idsToDelete);
 
-      if (error) throw error;
+        if (error) throw error;
+      }
 
       setMessages((prev) => prev.filter((m) => !idsToDelete.includes(m.id)));
       setSelectedMsgIds((prev) => prev.filter((id) => !idsToDelete.includes(id)));

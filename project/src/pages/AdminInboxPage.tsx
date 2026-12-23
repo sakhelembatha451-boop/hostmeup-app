@@ -87,7 +87,9 @@ export default function AdminInboxPage() {
         }
       }
 
-      const mappedConversations = convs.map((c) => {
+      const mappedConversations = convs
+        .filter((c) => !c.deleted_for_users?.includes(profile?.id ?? ''))
+        .map((c) => {
         let otherUserId = c.user_id;
 
         if (profile?.id) {
@@ -151,14 +153,18 @@ export default function AdminInboxPage() {
         .order('created_at', { ascending: true });
 
       if (error) throw error;
-      setMessages((data as Message[]) || []);
+      const currentUserId = profile?.id ?? '';
+      const filteredMessages = ((data as Message[]) || []).filter(
+        (m) => !m.deleted_for_users?.includes(currentUserId)
+      );
+      setMessages(filteredMessages);
     } catch (err) {
       console.error('Error loading messages:', err);
     } finally {
       setMsgLoading(false);
       setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
     }
-  }, []);
+  }, [profile]);
 
   useEffect(() => { 
     loadConversations(); 
@@ -306,10 +312,18 @@ export default function AdminInboxPage() {
 
     setDeletingConvs(true);
     try {
-      await supabase.from('messages').delete().in('conversation_id', selectedConvIds);
-      const { error } = await supabase.from('conversations').delete().in('id', selectedConvIds);
-      if (error) throw error;
-
+      const currentUserId = profile?.id ?? null;
+      if (currentUserId) {
+        for (const convId of selectedConvIds) {
+          await supabase.from('conversations')
+            .update({ deleted_for_users: [currentUserId] })
+            .eq('id', convId);
+          await supabase.from('messages')
+            .update({ deleted_for_users: [currentUserId] })
+            .eq('conversation_id', convId);
+        }
+      }
+      // Hide the item from the current user; it remains visible for the other participant
       setConversations((prev) => prev.filter((c) => !selectedConvIds.includes(c.id)));
       if (selectedConv && selectedConvIds.includes(selectedConv.id)) {
         setSelectedConv(null);
@@ -344,12 +358,15 @@ export default function AdminInboxPage() {
 
     setDeletingMsgs(true);
     try {
-      const { error } = await supabase
-        .from('messages')
-        .delete()
-        .in('id', idsToDelete);
+      const currentUserId = profile?.id ?? null;
+      if (currentUserId) {
+        const { error } = await supabase
+          .from('messages')
+          .update({ deleted_for_users: [currentUserId] })
+          .in('id', idsToDelete);
 
-      if (error) throw error;
+        if (error) throw error;
+      }
 
       setMessages((prev) => prev.filter((m) => !idsToDelete.includes(m.id)));
       setSelectedMsgIds((prev) => prev.filter((id) => !idsToDelete.includes(id)));
