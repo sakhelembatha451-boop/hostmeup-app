@@ -360,18 +360,18 @@ export default function AdminInboxPage() {
 
     setDeletingMsgs(true);
     try {
-      const currentUserId = profile?.id ?? null;
-      if (currentUserId) {
-        const { error } = await supabase
-          .from('messages')
-          .update({ deleted_for_users: [currentUserId] })
-          .in('id', idsToDelete);
+      const { error } = await supabase
+        .from('messages')
+        .delete()
+        .in('id', idsToDelete);
 
-        if (error) throw error;
-      }
+      if (error) throw error;
 
       setMessages((prev) => prev.filter((m) => !idsToDelete.includes(m.id)));
       setSelectedMsgIds((prev) => prev.filter((id) => !idsToDelete.includes(id)));
+      if (selectedConv) {
+        await loadMessages(selectedConv.id);
+      }
     } catch (err: any) {
       console.error('Failed to delete message(s):', err);
       alert(`Delete failed: ${err.message || 'Unknown error'}`);
