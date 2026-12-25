@@ -150,7 +150,7 @@ export default function TalentCheckoutModal({
       }
 
       // 5. Update booking status to 'pending_checkout_approval' with audit coordinates
-      const { error: updateError } = await supabase
+      const { data: updatedRows, error: updateError } = await supabase
         .from('bookings')
         .update({
           status: 'pending_checkout_approval',
@@ -158,10 +158,15 @@ export default function TalentCheckoutModal({
           checkout_lng: artistLng,
           notes: `[Checkout requested by talent at ${new Date().toLocaleTimeString()} - Password Confirmed & Awaiting Host Approval]`,
         })
-        .eq('id', bookingId);
+        .eq('id', bookingId)
+        .select('id');
 
       if (updateError) {
         throw updateError;
+      }
+
+      if (!updatedRows || updatedRows.length === 0) {
+        throw new Error('No booking rows updated.');
       }
 
       // 6. Dispatch real-time notification to the host for Dual-Party Approval
