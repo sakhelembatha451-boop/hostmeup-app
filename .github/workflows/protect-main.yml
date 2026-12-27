@@ -12,6 +12,11 @@ jobs:
         working-directory: project
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: node scripts/check-protected.mjs
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: 20

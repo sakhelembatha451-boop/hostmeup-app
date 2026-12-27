@@ -2,7 +2,10 @@ import { execSync } from 'node:child_process';
 
 const PROTECTED_FILES = [
   'project/src/pages/InboxPage.tsx',
+  'project/src/pages/AdminInboxPage.tsx',
   'project/src/lib/messaging.ts',
+  'project/src/pages/ArtistDashboard.tsx',
+  'project/src/components/TalentCheckoutModal.tsx',
 ];
 
 const allowed = (process.env.ALLOW_EDIT || '')
@@ -10,12 +13,17 @@ const allowed = (process.env.ALLOW_EDIT || '')
   .map((item) => item.trim())
   .filter(Boolean);
 
-const staged = execSync('git diff --cached --name-only', { encoding: 'utf8' })
+const baseRef = process.env.GITHUB_BASE_REF;
+const diffCommand = baseRef
+  ? `git diff --name-only origin/${baseRef}...HEAD`
+  : 'git diff --cached --name-only';
+
+const changed = execSync(diffCommand, { encoding: 'utf8' })
   .split(/\r?\n/)
   .map((line) => line.trim())
   .filter(Boolean);
 
-const blocked = staged.filter(
+const blocked = changed.filter(
   (file) => PROTECTED_FILES.includes(file) && !allowed.includes(file)
 );
 
@@ -24,7 +32,7 @@ if (blocked.length > 0) {
   for (const file of blocked) {
     console.error(` - ${file}`);
   }
-  console.error('Undo those edits or re-run with ALLOW_EDIT="path/to/file".');
+  console.error('Undo those edits or opt in with ALLOW_EDIT="path/to/file".');
   process.exit(1);
 }
 
