@@ -118,8 +118,11 @@ export default function TalentCheckoutModal({
       const artistLat = position.coords.latitude;
       const artistLng = position.coords.longitude;
 
-      // Geocode the venue location string
-      const venueCoords = await geocodeAddress(location || 'Cape Town');
+      // Geocode the venue location from the booking
+      if (!location) {
+        throw new Error('No venue address found on this booking. Cannot perform geofence check.');
+      }
+      const venueCoords = await geocodeAddress(location);
       if (!venueCoords) {
         throw new Error(`Could not verify venue address coordinates for "${location}". Please contact support.`);
       }
