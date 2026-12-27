@@ -95,7 +95,7 @@ export default function ArtistDashboard() {
   // Modals State
   const [selectedBooking, setSelectedBooking] = useState<BookingWithHost | null>(null);
   const [activeVerifyBooking, setActiveVerifyBooking] = useState<{ id: string; eventName: string } | null>(null);
-  const [activeCheckoutBooking, setActiveCheckoutBooking] = useState<{ id: string; eventName: string } | null>(null);
+  const [activeCheckoutBooking, setActiveCheckoutBooking] = useState<{ id: string; eventName: string; location: string } | null>(null);
 
   // Review Modal State (For rating hosts)
   const [reviewBookingTarget, setReviewBookingTarget] = useState<BookingWithHost | null>(null);
@@ -880,7 +880,7 @@ export default function ArtistDashboard() {
                                 )}
 
                                 <button
-                                  onClick={() => setActiveCheckoutBooking({ id: booking.id, eventName: booking.event_name || 'Event' })}
+                                  onClick={() => setActiveCheckoutBooking({ id: booking.id, eventName: booking.event_name || 'Event', location: booking.location || '' })}
                                   className="bg-ink hover:bg-ink/90 text-paper inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded uppercase tracking-wide-sm shadow-xs transition-colors">
                                   <LogOut className="w-3.5 h-3.5" /> Check Out of Event
                                 </button>
@@ -1064,6 +1064,7 @@ export default function ArtistDashboard() {
           <TalentCheckoutModal
             bookingId={activeCheckoutBooking.id}
             eventName={activeCheckoutBooking.eventName}
+            location={activeCheckoutBooking.location}
             isOpen={!!activeCheckoutBooking}
             onClose={() => setActiveCheckoutBooking(null)}
             onCheckoutSuccess={() => {
