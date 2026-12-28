@@ -9,6 +9,7 @@ const PROTECTED_FILES = [
   'project/src/lib/categories.ts',
   'project/src/types/index.ts',
   'project/supabase/migrations/20260908104024_add_talent_categories.sql',
+  'project/src/pages/ArtistProfileEditPage.tsx',
 ];
 
 const allowed = (process.env.ALLOW_EDIT || '')
