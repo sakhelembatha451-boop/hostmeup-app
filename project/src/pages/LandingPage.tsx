@@ -13,6 +13,8 @@ const FEATURED = [
   { name: 'Aria Kim', role: 'Beauty Professional', location: '', img: 'https://images.pexels.com/photos/19301071/pexels-photo-19301071.jpeg?auto=compress&cs=tinysrgb&h=900&w=600' },
   { name: 'James Cole', role: 'Photographer / Videographer', location: '', img: 'https://images.pexels.com/photos/30681560/pexels-photo-30681560.jpeg?auto=compress&cs=tinysrgb&h=900&w=600' },
   { name: 'Nia Okafor', role: 'Live Performer / DJ', location: '', img: 'https://images.pexels.com/photos/6398745/pexels-photo-6398745.jpeg?auto=compress&cs=tinysrgb&h=900&w=600' },
+  { name: 'Ravi Patel', role: 'Tattoo Artist', location: '', img: 'https://images.pexels.com/photos/6593452/pexels-photo-6593452.jpeg?auto=compress&cs=tinysrgb&h=900&w=600' },
+  { name: 'Sophie Weber', role: 'Assets Hire', location: '', img: 'https://images.pexels.com/photos/7144207/pexels-photo-7144207.jpeg?auto=compress&cs=tinysrgb&h=900&w=600' },
 ];
 
 const CATEGORIES = [
@@ -22,6 +24,8 @@ const CATEGORIES = [
   { label: 'Beauty Professional', img: 'https://images.pexels.com/photos/30068114/pexels-photo-30068114.jpeg?auto=compress&cs=tinysrgb&h=600&w=400' },
   { label: 'Model', img: 'https://images.pexels.com/photos/3153460/pexels-photo-3153460.jpeg?auto=compress&cs=tinysrgb&h=600&w=400' },
   { label: 'Photographer / Videographer', img: 'https://images.pexels.com/photos/33419101/pexels-photo-33419101.jpeg?auto=compress&cs=tinysrgb&h=600&w=400' },
+  { label: 'Tattoo Artist', img: 'https://images.pexels.com/photos/26571333/pexels-photo-26571333.jpeg?auto=compress&cs=tinysrgb&h=600&w=400' },
+  { label: 'Assets Hire', img: 'https://images.pexels.com/photos/7144207/pexels-photo-7144207.jpeg?auto=compress&cs=tinysrgb&h=600&w=400' },
 ];
 
 export default function LandingPage() {
@@ -88,11 +92,11 @@ export default function LandingPage() {
             </Link>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-3 gap-x-6 gap-y-12">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-12">
             {FEATURED.map((person, i) => (
               <Link key={i} to="/artists" className="group block animate-fade-in" style={{ animationDelay: `${i * 0.06}s` }}>
                 <div className="relative overflow-hidden bg-paper-300 mb-4 aspect-[3/4]">
-                  <img src={person.img} alt={person.name} width={600} height={900} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out" />
+                  <img src={person.img} alt={person.name} width={600} height={900} loading="lazy" className={`w-full h-full object-cover ${person.role === 'Tattoo Artist' || person.role === 'Assets Hire' ? 'object-center' : ''} group-hover:scale-105 transition-transform duration-700 ease-out`} />
                 </div>
                 <div className="flex items-baseline justify-between">
                   <div>
@@ -118,14 +122,14 @@ export default function LandingPage() {
         <div className="max-w-editorial mx-auto px-6 lg:px-12 py-20">
           <div className="mb-12">
             <p className="text-xs uppercase tracking-wide-sm text-ink-400 mb-3">— Categories</p>
-            <h2 className="font-display text-4xl lg:text-5xl font-bold text-ink">Six disciplines. One directory.</h2>
+            <h2 className="font-display text-4xl lg:text-5xl font-bold text-ink">Eight disciplines. One directory.</h2>
           </div>
 
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-6">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
             {CATEGORIES.map((cat, i) => (
               <Link key={i} to="/artists" className="group block animate-fade-in" style={{ animationDelay: `${i * 0.05}s` }}>
                 <div className="relative overflow-hidden bg-paper-300 mb-3 aspect-[3/4]">
-                  <img src={cat.img} alt={cat.label} width={400} height={600} loading="lazy" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700" />
+                  <img src={cat.img} alt={cat.label} width={400} height={600} loading="lazy" className={`w-full h-full object-cover ${cat.label === 'Tattoo Artist' || cat.label === 'Assets Hire' ? 'object-center' : ''} group-hover:scale-105 transition-transform duration-700`} />
                 </div>
                 <h3 className="text-xs font-medium text-ink-600 group-hover:text-accent transition-colors leading-tight">{cat.label}</h3>
               </Link>
