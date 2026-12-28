@@ -6,7 +6,7 @@ Expands HostMeUp beyond musical artists to support all creative talent types.
 
 ## Changes
 - Adds `talent_category` column to `artist_profiles` table.
-- Valid categories: 'singer_vocalist', 'producer_engineer', 'performer_dj', 'beauty_professional', 'model', 'photographer_videographer'.
+- Valid categories: 'singer_vocalist', 'producer_engineer', 'performer_dj', 'beauty_professional', 'model', 'photographer_videographer', 'tattoo_artist', 'assets_hire'.
 - Backfill: existing artist profiles get 'performer_dj' as a sensible default.
 - Adds `media_types` jsonb column to store typed media entries (photo/audio/video) keyed by category needs.
 - Keeps existing `media_urls` text[] for backward compatibility.
@@ -23,7 +23,9 @@ ALTER TABLE artist_profiles
     'performer_dj',
     'beauty_professional',
     'model',
-    'photographer_videographer'
+    'photographer_videographer',
+    'tattoo_artist',
+    'assets_hire'
   ));
 
 -- Add media_items table for typed media (photo, audio, video) with captions
