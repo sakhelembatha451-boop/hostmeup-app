@@ -299,7 +299,7 @@ export default function ArtistProfileEdit() {
           categories: [selectedCategory],
           portfolio_urls: portfolioUrls,
           updated_at: new Date().toISOString(),
-        }, { onConflict: 'id' });
+        }, { onConflict: 'user_id' });
 
       if (artistError) throw artistError;
 
