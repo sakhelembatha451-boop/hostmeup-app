@@ -2,7 +2,19 @@
 // User & Profile Types
 // ==========================================
 
+export type MediaType = 'photo' | 'audio' | 'video';
+
 export type UserRole = 'artist' | 'host' | 'admin';
+
+export type TalentCategory =
+  | 'singer_vocalist'
+  | 'producer_engineer'
+  | 'performer_dj'
+  | 'beauty_professional'
+  | 'model'
+  | 'photographer_videographer'
+  | 'tattoo_artist'
+  | 'assets_hire';
 
 export interface Profile {
   id: string;
