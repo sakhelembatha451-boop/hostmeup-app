@@ -33,6 +33,7 @@ type BookingWithHost = Booking & {
   special_requests?: string | null;
   verification_pin?: string | null;
   has_reviewed?: boolean;
+  host_review?: { id: string; booking_id: string; rating: number; comment?: string | null; created_at?: string } | null;
   host?: {
     id: string;
     full_name: string;
@@ -148,15 +149,19 @@ export default function ArtistDashboard() {
         const bookingIds = activeBookings.map((b) => b.id);
 
         let reviewedBookingIds = new Set<string>();
+        const reviewByBookingId = new Map<string, { id: string; booking_id: string; rating: number; comment?: string | null; created_at?: string }>();
         if (bookingIds.length > 0) {
           const { data: existingReviews } = await supabase
             .from('reviews')
-            .select('booking_id')
+            .select('id, booking_id, rating, comment, created_at')
             .in('booking_id', bookingIds)
             .eq('reviewer_id', authUserId);
 
           const safeExistingReviews = Array.isArray(existingReviews) ? existingReviews : [];
           reviewedBookingIds = new Set(safeExistingReviews.map((r) => r.booking_id));
+          safeExistingReviews.forEach((r: any) => {
+            if (r?.booking_id) reviewByBookingId.set(r.booking_id, r);
+          });
         }
 
         if (hostIds.length > 0) {
@@ -174,6 +179,7 @@ export default function ArtistDashboard() {
             return {
               ...b,
               has_reviewed: reviewedBookingIds.has(b.id),
+              host_review: reviewByBookingId.get(b.id) || null,
               host: {
                 id: p?.id || b.host_id || b.client_id,
                 full_name: p?.full_name || 'Host',
@@ -795,9 +801,28 @@ export default function ArtistDashboard() {
                             {isCompleted && (
                               <div onClick={(e) => e.stopPropagation()}>
                                 {booking.has_reviewed ? (
-                                  <span className="px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold uppercase tracking-wider rounded-sm inline-flex items-center gap-1">
-                                    <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" /> Host Reviewed
-                                  </span>
+                                  <div onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReviewBookingTarget(booking);
+                                        setIsReviewModalOpen(true);
+                                      }}
+                                      className="px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold uppercase tracking-wider rounded-sm inline-flex items-center gap-1 hover:bg-amber-100 transition-colors"
+                                    >
+                                      <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" /> Host Reviewed
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReviewBookingTarget(booking);
+                                        setIsReviewModalOpen(true);
+                                      }}
+                                      className="px-2.5 py-1 bg-paper text-ink-500 border border-line text-[10px] font-semibold uppercase tracking-wider rounded-sm inline-flex items-center gap-1 hover:bg-paper-100 transition-colors"
+                                    >
+                                      View / Edit Review
+                                    </button>
+                                  </div>
                                 ) : (
                                   <button
                                     type="button"
@@ -1098,6 +1123,9 @@ export default function ArtistDashboard() {
             artistId={reviewBookingTarget.artist_id || profile?.id}
             targetHostId={reviewBookingTarget.host_id || reviewBookingTarget.client_id}
             hostName={reviewBookingTarget.host?.full_name || 'Event Host'}
+            existingReviewId={reviewBookingTarget.host_review?.id}
+            initialRating={reviewBookingTarget.host_review?.rating}
+            initialComment={reviewBookingTarget.host_review?.comment ?? ''}
             onSuccess={() => loadDashboardData(false)}
           />
         )}
