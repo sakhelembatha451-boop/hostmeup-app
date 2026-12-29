@@ -723,7 +723,13 @@ export default function ArtistDashboard() {
                 const isPendingVerification = booking.status === 'pending_verification';
                 const isCompleted = booking.status === 'completed' || !!booking.completed_at;
 
-                const isPaid = booking.deposit_paid === true;
+                const isDepositCleared = Boolean(
+                  booking.deposit_paid ||
+                  booking.balance_paid ||
+                  ['confirmed', 'fully_paid', 'checked_in', 'pending_checkout_approval', 'completed'].includes(booking.status) ||
+                  booking.completed_at
+                );
+                const isPaid = isDepositCleared;
                 const rawNote = booking.notes || booking.special_requests || '';
                 const displayNote = isPaid ? rawNote : maskContactInfo(rawNote);
                 const rawHostEmail = booking.host?.email || '';
@@ -905,7 +911,13 @@ export default function ArtistDashboard() {
 
         {/* Modal: Full Event Details */}
         {selectedBooking && (() => {
-          const isPaid = selectedBooking.deposit_paid === true;
+          const isDepositCleared = Boolean(
+            selectedBooking.deposit_paid ||
+            selectedBooking.balance_paid ||
+            ['confirmed', 'fully_paid', 'checked_in', 'pending_checkout_approval', 'completed'].includes(selectedBooking.status) ||
+            selectedBooking.completed_at
+          );
+          const isPaid = isDepositCleared;
           const rawNote = selectedBooking.notes || selectedBooking.special_requests || '';
           const displayNote = isPaid ? rawNote : maskContactInfo(rawNote);
           const rawHostEmail = selectedBooking.host?.email || '';
