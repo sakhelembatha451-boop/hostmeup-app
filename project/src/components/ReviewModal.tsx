@@ -10,6 +10,9 @@ interface ReviewModalProps {
   artistName?: string;
   targetHostId?: string;
   hostName?: string;
+  existingReviewId?: string;
+  initialRating?: number;
+  initialComment?: string;
   onSuccess?: () => void;
 }
 
@@ -21,11 +24,14 @@ export default function ReviewModal({
   artistName,
   targetHostId,
   hostName,
+  existingReviewId,
+  initialRating,
+  initialComment,
   onSuccess,
 }: ReviewModalProps) {
-  const [rating, setRating] = useState<number>(5);
+  const [rating, setRating] = useState<number>(initialRating ?? 5);
   const [hoverRating, setHoverRating] = useState<number>(0);
-  const [comment, setComment] = useState('');
+  const [comment, setComment] = useState(initialComment ?? '');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
@@ -66,12 +72,25 @@ export default function ReviewModal({
           comment: comment.trim(),
         };
 
-        const { error: hostReviewErr } = await supabase.from('reviews').upsert(
-          reviewPayload,
-          { onConflict: 'booking_id' }
-        );
+        if (existingReviewId) {
+          const { data: updatedRows, error: hostReviewErr } = await supabase
+            .from('reviews')
+            .update(reviewPayload)
+            .eq('id', existingReviewId)
+            .select('id');
 
-        if (hostReviewErr) throw hostReviewErr;
+          if (hostReviewErr) throw hostReviewErr;
+          if (!updatedRows || updatedRows.length === 0) {
+            throw new Error('Review update failed — Supabase returned 0 rows (RLS may be blocking the UPDATE).');
+          }
+        } else {
+          const { error: hostReviewErr } = await supabase.from('reviews').upsert(
+            reviewPayload,
+            { onConflict: 'booking_id' }
+          );
+
+          if (hostReviewErr) throw hostReviewErr;
+        }
 
         // Recalculate metrics on host_profiles
         const { data: hostReviews } = await supabase
