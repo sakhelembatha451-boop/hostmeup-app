@@ -15,6 +15,9 @@ const PROTECTED_FILES = [
   'project/src/pages/HostDashboard.tsx',
   'project/src/pages/HostProfileView.tsx',
   'project/supabase/migrations/20261230111500_add_host_event_recaps.sql',
+  'project/src/components/TalentEarningsTab.tsx',
+  'project/src/pages/AdminDashboard.tsx',
+  'project/supabase/migrations/20261230201000_add_payout_requests.sql',
 ];
 
 const allowed = (process.env.ALLOW_EDIT || '')
