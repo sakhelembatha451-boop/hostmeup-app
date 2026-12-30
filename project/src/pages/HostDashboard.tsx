@@ -3,13 +3,14 @@ import { Link, useNavigate } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import { createNotification } from '@/lib/messaging';
-import { 
-  Calendar, 
-  MapPin, 
-  Clock, 
-  Loader2, 
-  CalendarPlus, 
-  ShieldAlert, 
+import {
+  Calendar,
+  MapPin,
+  Clock,
+  Loader2,
+  CalendarPlus,
+  ShieldAlert,
+  AlertCircle,
   Trash2,
   CheckSquare,
   Square,
@@ -122,6 +123,21 @@ export default function HostDashboard() {
   // Host Reviews State (Feedback received from artists)
   const [hostReviews, setHostReviews] = useState<HostReviewItem[]>([]);
 
+  // Host Event Recaps State
+  const [hostRecaps, setHostRecaps] = useState<Record<string, { id: string; photo_urls: string[]; published: boolean; event_title: string; area_label: string; summary: string; talent_category_label: string | null }>>({});
+  const [recapBookingTarget, setRecapBookingTarget] = useState<BookingWithArtist | null>(null);
+  const [isRecapModalOpen, setIsRecapModalOpen] = useState(false);
+  const [recapEventTitle, setRecapEventTitle] = useState('');
+  const [recapAreaLabel, setRecapAreaLabel] = useState('');
+  const [recapSummary, setRecapSummary] = useState('');
+  const [recapTalentLabel, setRecapTalentLabel] = useState('');
+  const [recapPublished, setRecapPublished] = useState(false);
+  const [recapPhotos, setRecapPhotos] = useState<string[]>([]);
+  const [recapUploading, setRecapUploading] = useState(false);
+  const [recapSubmitting, setRecapSubmitting] = useState(false);
+  const [recapDeleting, setRecapDeleting] = useState(false);
+  const [recapError, setRecapError] = useState<string | null>(null);
+
   const [selectedBookingIds, setSelectedBookingIds] = useState<string[]>([]);
   const [isDeleting, setIsDeleting] = useState(false);
   const [approvingBookingId, setApprovingBookingId] = useState<string | null>(null);
@@ -187,6 +203,21 @@ export default function HostDashboard() {
       }
 
       setBookings(rawBookings as BookingWithArtist[]);
+
+      // Load existing host_event_recaps for this host
+      try {
+        const { data: recapData } = await supabase
+          .from('host_event_recaps')
+          .select('id, booking_id, photo_urls, published, event_title, area_label, summary, talent_category_label')
+          .eq('host_id', profile.id);
+        if (recapData) {
+          const map: Record<string, any> = {};
+          for (const r of recapData) map[r.booking_id] = r;
+          setHostRecaps(map);
+        }
+      } catch (e) {
+        console.error('Error loading host event recaps:', e);
+      }
 
       if (selectedBooking) {
         const updatedSelected = rawBookings.find((b) => b?.id === selectedBooking.id);
@@ -504,6 +535,164 @@ export default function HostDashboard() {
   const updateBookingStatus = async (id: string, status: string) => {
     await supabase.from('bookings').update({ status }).eq('id', id);
     loadData();
+  };
+
+  // ---- Host Event Recap handlers ----
+  const openRecapModal = async (booking: BookingWithArtist) => {
+    setRecapError(null);
+    setRecapBookingTarget(booking);
+    setRecapPhotos([]);
+    setRecapPublished(false);
+    setRecapSubmitting(false);
+
+    const existing = hostRecaps[booking.id];
+    if (existing) {
+      setRecapEventTitle(existing.event_title || '');
+      setRecapAreaLabel(existing.area_label || '');
+      setRecapSummary(existing.summary || '');
+      setRecapTalentLabel(existing.talent_category_label || '');
+      setRecapPublished(existing.published);
+      setRecapPhotos(existing.photo_urls || []);
+    } else {
+      setRecapEventTitle(booking.event_name || '');
+      setRecapAreaLabel('');
+      setRecapSummary('');
+      setRecapTalentLabel('');
+      setRecapPublished(false);
+    }
+
+    setIsRecapModalOpen(true);
+  };
+
+  const handleRecapPhotoChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).slice(0, 4);
+    const readerPromises = files.map((f) => new Promise<string>((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result as string);
+      r.onerror = () => reject(new Error('Failed to read image file.'));
+      r.readAsDataURL(f);
+    }));
+    Promise.all(readerPromises).then((urls) => {
+      setRecapPhotos(prev => [...prev, ...urls]);
+    }).catch((err) => {
+      setRecapError(err.message);
+    });
+  };
+
+  const removeRecapPhoto = (idx: number) => {
+    setRecapPhotos(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleRemoveUploadedPhoto = async (photoUrl: string) => {
+    try {
+      const path = decodeURIComponent(photoUrl.split('/media/')[1] || '');
+      const { error: removeErr } = await supabase.storage.from('media').remove([path]);
+      if (removeErr) throw removeErr;
+      setRecapPhotos(prev => prev.filter((p) => p !== photoUrl));
+    } catch (err: any) {
+      setRecapError(err.message || 'Failed to remove photo.');
+    }
+  };
+
+  const handleDeleteRecap = async () => {
+    const existing = recapBookingTarget ? hostRecaps[recapBookingTarget.id] : null;
+    if (!existing) return;
+
+    if (!window.confirm('Delete this event recap and its uploaded photos? This action cannot be undone.')) return;
+
+    setRecapDeleting(true);
+    setRecapError(null);
+    try {
+      const { data: deletedRows, error: deleteErr } = await supabase
+        .from('host_event_recaps')
+        .delete()
+        .eq('id', existing.id)
+        .eq('host_id', profile?.id || '')
+        .select('id');
+
+      if (deleteErr) throw deleteErr;
+      if (!deletedRows || deletedRows.length === 0) {
+        throw new Error('Failed to delete recap — Supabase returned 0 rows (RLS may be blocking the delete).');
+      }
+
+      if (existing.photo_urls && existing.photo_urls.length > 0) {
+        for (const url of existing.photo_urls) {
+          const path = decodeURIComponent(url.split('/media/')[1] || '');
+          if (path) {
+            await supabase.storage.from('media').remove([path]);
+          }
+        }
+      }
+
+      setHostRecaps(prev => {
+        const next = { ...prev };
+        delete next[recapBookingTarget?.id || ''];
+        return next;
+      });
+      await loadData();
+      setIsRecapModalOpen(false);
+    } catch (err: any) {
+      setRecapError(err.message || 'Failed to delete recap. Please try again.');
+    } finally {
+      setRecapDeleting(false);
+    }
+  };
+
+  const handleRecapSubmit = async () => {
+    if (!recapBookingTarget) return;
+    setRecapError(null);
+    setRecapSubmitting(true);
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('You must be logged in to post an event recap.');
+      if (recapPhotos.length > 4) throw new Error('Maximum of 4 photos allowed.');
+      if (!recapSummary.trim()) throw new Error('Please enter a short event recap summary.');
+
+      // Upload any local data-URL photos to the media bucket under host-recaps/${hostId}/${bookingId}/
+      const uploadedPhotoUrls: string[] = [];
+      const localPhotos = recapPhotos.filter((p) => p.startsWith('data:'));
+      const keepRemote = recapPhotos.filter((p) => !p.startsWith('data:'));
+      for (const photo of localPhotos) {
+        const mime = photo.split(';')[0].split(':')[1] || 'image/png';
+        const b64 = photo.split(',')[1];
+        const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+        const file = new File([bytes], `recap_${Date.now()}.${mime.split('/')[1] || 'png'}`, { type: mime });
+        const filePath = `host-recaps/${user.id}/${recapBookingTarget.id}/recap_${Date.now()}.${file.name.split('.').pop()}`;
+        const { error: uploadErr } = await supabase.storage.from('media').upload(filePath, file, { upsert: true });
+        if (uploadErr) throw uploadErr;
+        const { data: pub } = supabase.storage.from('media').getPublicUrl(filePath);
+        if (pub?.publicUrl) uploadedPhotoUrls.push(pub.publicUrl);
+      }
+
+      const payload: any = {
+        booking_id: recapBookingTarget.id,
+        host_id: user.id,
+        event_title: recapEventTitle.trim() || recapBookingTarget.event_name || 'Event Recap',
+        area_label: recapAreaLabel.trim(),
+        summary: recapSummary.trim(),
+        talent_category_label: recapTalentLabel.trim() || null,
+        photo_urls: [...keepRemote, ...uploadedPhotoUrls],
+        published: recapPublished,
+      };
+
+      const { data: upserted, error: upsertErr } = await supabase
+        .from('host_event_recaps')
+        .upsert(payload, { onConflict: 'booking_id' })
+        .select('id');
+
+      if (upsertErr) throw upsertErr;
+      if (!upserted || upserted.length === 0) {
+        throw new Error('Event recap save failed — Supabase returned 0 rows (RLS may be blocking the save).');
+      }
+
+      setHostRecaps(prev => ({ ...prev, [recapBookingTarget.id]: { id: upserted[0].id, photo_urls: payload.photo_urls, published: recapPublished, event_title: payload.event_title, area_label: payload.area_label, summary: payload.summary, talent_category_label: payload.talent_category_label } }));
+      await loadData();
+      setIsRecapModalOpen(false);
+    } catch (err: any) {
+      setRecapError(err.message || 'Failed to save event recap. Please try again.');
+    } finally {
+      setRecapSubmitting(false);
+    }
   };
 
   const handlePaymentRedirect = (booking: BookingWithArtist, type: 'deposit' | 'remaining') => {
@@ -1218,6 +1407,14 @@ export default function HostDashboard() {
                                     <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" /> Rate Artist
                                   </button>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() => openRecapModal(booking)}
+                                  className={`px-4 py-2 text-xs font-semibold uppercase tracking-wide-sm rounded flex items-center gap-1.5 transition-colors shadow-sm ${hostRecaps[booking.id] ? 'bg-purple-600 text-paper hover:bg-purple-700 border border-purple-700' : 'bg-purple-50 text-purple-900 border border-purple-200 hover:bg-purple-100'}`}
+                                >
+                                  <PartyPopper className="w-3.5 h-3.5" />{' '}
+                                  {hostRecaps[booking.id] ? 'Edit' : 'Post'} Event Recap
+                                </button>
                               </div>
                             )}
                           </div>
@@ -1371,6 +1568,164 @@ export default function HostDashboard() {
             artistName={reviewBookingTarget.artist?.full_name || 'Talent'}
             onSuccess={() => loadData()}
           />
+        )}
+
+        {/* Host Event Recap Modal */}
+        {isRecapModalOpen && recapBookingTarget && (
+          <div
+            className="fixed inset-0 z-50 bg-ink/70 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in"
+            onClick={() => setIsRecapModalOpen(false)}
+          >
+            <div
+              className="bg-paper border border-line p-8 max-w-lg w-full relative shadow-2xl space-y-6 max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                onClick={() => setIsRecapModalOpen(false)}
+                className="absolute top-4 right-4 text-ink-400 hover:text-ink transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+
+              <div>
+                <p className="text-[10px] uppercase tracking-wide-sm text-ink-400 font-bold mb-1">
+                  Post-Gig Recap
+                </p>
+                <h2 className="font-display text-2xl font-bold text-ink tracking-tight">
+                  {hostRecaps[recapBookingTarget.id] ? 'Edit Event Recap' : 'Post Event Recap'}
+                </h2>
+                <p className="text-xs text-ink-500 mt-1">
+                  Share a short public recap of this hosted event with booked talent.
+                </p>
+              </div>
+
+              {recapError && (
+                <div className="flex items-center gap-2 p-3 bg-red-50 border border-red-200 text-red-800 text-xs">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{recapError}</span>
+                </div>
+              )}
+
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-[10px] uppercase tracking-wide-sm text-ink-400 mb-1">Event Title</label>
+                  <input
+                    type="text"
+                    value={recapEventTitle}
+                    onChange={(e) => setRecapEventTitle(e.target.value)}
+                    placeholder="e.g. Summer Showcase Night"
+                    className="input-field w-full p-3 text-xs bg-paper-100 border border-line focus:border-ink focus:bg-paper focus:outline-none text-ink"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase tracking-wide-sm text-ink-400 mb-1">Area / City (general only)</label>
+                  <input
+                    type="text"
+                    value={recapAreaLabel}
+                    onChange={(e) => setRecapAreaLabel(e.target.value)}
+                    placeholder="e.g. Cape Town City Centre"
+                    className="input-field w-full p-3 text-xs bg-paper-100 border border-line focus:border-ink focus:bg-paper focus:outline-none text-ink"
+                  />
+                  <p className="text-[10px] text-ink-400 mt-1">Never enter a full street address, email, or phone number.</p>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase tracking-wide-sm text-ink-400 mb-1">Short Recap (1–2 sentences)</label>
+                  <textarea
+                    rows={3}
+                    value={recapSummary}
+                    onChange={(e) => setRecapSummary(e.target.value)}
+                    placeholder="How did the event go?"
+                    className="input-field w-full p-3 text-xs bg-paper-100 border border-line focus:border-ink focus:bg-paper focus:outline-none text-ink"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase tracking-wide-sm text-ink-400 mb-1">Talent Role Label (optional)</label>
+                  <input
+                    type="text"
+                    value={recapTalentLabel}
+                    onChange={(e) => setRecapTalentLabel(e.target.value)}
+                    placeholder="e.g. Tattoo Artist, Assets Hire"
+                    className="input-field w-full p-3 text-xs bg-paper-100 border border-line focus:border-ink focus:bg-paper focus:outline-none text-ink"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[10px] uppercase tracking-wide-sm text-ink-400 mb-1">Photos (1–4)</label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handleRecapPhotoChange}
+                    className="text-xs text-ink-500"
+                  />
+                  {recapPhotos.length > 0 && (
+                    <div className="grid grid-cols-4 gap-2 mt-2">
+                      {recapPhotos.map((p, idx) => (
+                        <div key={idx} className="relative">
+                          <img src={p} alt="" className="w-full h-20 object-cover border border-line" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (recapPhotos[idx].startsWith('data:')) {
+                                removeRecapPhoto(idx);
+                              } else {
+                                handleRemoveUploadedPhoto(recapPhotos[idx]);
+                              }
+                            }}
+                            className="absolute top-1 right-1 bg-ink text-paper text-[10px] px-1.5 py-0.5 rounded"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-ink">
+                  <input
+                    type="checkbox"
+                    checked={recapPublished}
+                    onChange={(e) => setRecapPublished(e.target.checked)}
+                    className="w-4 h-4"
+                  />
+                  Publish to booked talent
+                </label>
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                {recapBookingTarget && hostRecaps[recapBookingTarget.id] && (
+                  <button
+                    type="button"
+                    disabled={recapDeleting}
+                    onClick={handleDeleteRecap}
+                    className="px-4 py-2.5 text-xs font-semibold uppercase tracking-wide-sm bg-red-50 text-red-700 border border-red-200 hover:bg-red-100 disabled:opacity-50 transition-colors"
+                  >
+                    {recapDeleting ? 'Deleting...' : 'Delete Recap'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsRecapModalOpen(false)}
+                  className="flex-1 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide-sm border border-line text-ink-500 hover:text-ink transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={recapSubmitting}
+                  onClick={handleRecapSubmit}
+                  className="flex-1 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide-sm bg-ink text-paper border border-ink hover:bg-ink/90 disabled:opacity-50 transition-colors"
+                >
+                  {recapSubmitting ? 'Saving...' : 'Save Recap'}
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
       </div>
