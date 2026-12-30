@@ -1,18 +1,48 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
-import { Wallet, Clock, CheckCircle2, ArrowUpRight, ShieldCheck, DollarSign, Loader2, Landmark } from 'lucide-react';
+import { Wallet, Clock, CheckCircle2, ArrowUpRight, ShieldCheck, DollarSign, Loader2, Landmark, X } from 'lucide-react';
 import type { Booking } from '@/types';
 
-function formatCurrency(n: number | null) {
-  if (n == null) return 'R0';
-  return `R${n.toLocaleString('en-ZA', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+interface PayoutRequest {
+  id: string;
+  user_id: string;
+  amount: number;
+  bank_name: string;
+  account_holder: string;
+  account_number: string;
+  branch_code: string | null;
+  account_type: string;
+  status: 'pending' | 'approved' | 'paid' | 'rejected';
+  processed_at: string | null;
+  created_at: string;
 }
+
+function formatCurrency(n: number | null) {
+  if (n == null) return 'R0.00';
+  return `R${Number(n).toFixed(2)}`;
+}
+
+const SA_BANKS = ['FNB', 'Capitec', 'Standard Bank', 'Absa', 'Nedbank', 'TymeBank', 'Discovery Bank', 'Other'];
+const ACCOUNT_TYPES = ['cheque', 'savings', 'transmission'];
 
 export const TalentEarningsTab: React.FC = () => {
   const { profile } = useAuth();
   const [loading, setLoading] = useState(true);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [payouts, setPayouts] = useState<PayoutRequest[]>([]);
+  const [payoutsLoading, setPayoutsLoading] = useState(false);
+  const [showModal, setShowModal] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // modal fields
+  const [bankName, setBankName] = useState('FNB');
+  const [accountHolder, setAccountHolder] = useState('');
+  const [accountNumber, setAccountNumber] = useState('');
+  const [branchCode, setBranchCode] = useState('');
+  const [accountType, setAccountType] = useState('savings');
+  const [amount, setAmount] = useState('');
 
   const loadEarningsData = useCallback(async () => {
     if (!profile?.id) {
@@ -68,9 +98,29 @@ export const TalentEarningsTab: React.FC = () => {
     }
   }, [profile?.id]);
 
+  const loadPayouts = useCallback(async () => {
+    if (!profile?.id) return;
+    setPayoutsLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('payout_requests')
+        .select('*')
+        .eq('user_id', profile.id)
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setPayouts(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Error loading payout requests:', err);
+      setPayouts([]);
+    } finally {
+      setPayoutsLoading(false);
+    }
+  }, [profile?.id]);
+
   useEffect(() => {
     loadEarningsData();
-  }, [loadEarningsData]);
+    loadPayouts();
+  }, [loadEarningsData, loadPayouts]);
 
   if (loading) {
     return (
@@ -86,21 +136,99 @@ export const TalentEarningsTab: React.FC = () => {
   const grossEscrow = safeBookings
     .filter((b) => ['confirmed', 'accepted', 'checked_in'].includes(b.status) || b.deposit_paid)
     .reduce((sum, b) => sum + (b.total_price || b.total_amount || 0), 0);
-  const netEscrow = grossEscrow * (1 - PLATFORM_FEE_RATE);
+  const netEscrow = Math.round(grossEscrow * (1 - PLATFORM_FEE_RATE) * 100) / 100;
 
   const grossCompleted = safeBookings
     .filter((b) => b.status === 'completed' || b.balance_paid || !!b.completed_at)
     .reduce((sum, b) => sum + (b.total_price || b.total_amount || 0), 0);
-  const netCompleted = grossCompleted * (1 - PLATFORM_FEE_RATE);
+  const unlockedNet = Math.round(grossCompleted * (1 - PLATFORM_FEE_RATE) * 100) / 100;
 
   const grossLifetime = safeBookings
     .filter((b) => ['confirmed', 'accepted', 'completed', 'fully_paid'].includes(b.status))
     .reduce((sum, b) => sum + (b.total_price || b.total_amount || 0), 0);
-  const netLifetime = grossLifetime * (1 - PLATFORM_FEE_RATE);
+  const netLifetime = Math.round(grossLifetime * (1 - PLATFORM_FEE_RATE) * 100) / 100;
+
+  const reservedOrPaid = Math.round(
+    payouts
+      .filter((p) => ['pending', 'approved', 'paid'].includes(p.status))
+      .reduce((sum, p) => sum + (p.amount || 0), 0) * 100
+  ) / 100;
+  const availableToWithdraw = Math.max(0, Math.round((unlockedNet - reservedOrPaid) * 100) / 100);
+
+  const openModal = () => {
+    setBankName('FNB');
+    setAccountHolder('');
+    setAccountNumber('');
+    setBranchCode('');
+    setAccountType('savings');
+    setAmount(availableToWithdraw.toFixed(2));
+    setError(null);
+    setShowModal(true);
+  };
+
+  const handleSubmit = async () => {
+    setError(null);
+    const parsedAmount = Number(amount);
+    if (!parsedAmount || parsedAmount <= 0) {
+      setError('Amount must be greater than 0.');
+      return;
+    }
+    const amountInCents = Math.round(parsedAmount * 100);
+    const availableInCents = Math.round(availableToWithdraw * 100);
+    if (amountInCents > availableInCents) {
+      setError(`Amount cannot exceed available balance of ${formatCurrency(availableToWithdraw)}.`);
+      return;
+    }
+    if (!accountHolder.trim() || !accountNumber.trim()) {
+      setError('Account holder and account number are required.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const { data, error: insertError } = await supabase
+        .from('payout_requests')
+        .insert({
+          user_id: profile.id,
+          amount: amountInCents / 100,
+          bank_name: bankName,
+          account_holder: accountHolder.trim(),
+          account_number: accountNumber.trim(),
+          branch_code: branchCode.trim() || null,
+          account_type: accountType,
+          status: 'pending',
+        })
+        .select('id');
+
+      if (insertError) throw insertError;
+      if (!data || data.length === 0) throw new Error('Payout request was not created. Please try again.');
+
+      await loadPayouts();
+      setShowModal(false);
+    } catch (err: any) {
+      console.error('Error creating payout request:', err);
+      setError(err?.message || 'Failed to submit payout request.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const statusBadge = (status: string) => {
+    const colors: Record<string, string> = {
+      pending: 'bg-amber-50 text-amber-700 border-amber-200',
+      approved: 'bg-blue-50 text-blue-700 border-blue-200',
+      paid: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+      rejected: 'bg-red-50 text-red-700 border-red-200',
+    };
+    return (
+      <span className={`inline-block text-[10px] px-2.5 py-0.5 rounded-md uppercase font-bold tracking-wider border ${colors[status] || 'bg-zinc-100 text-zinc-700 border-zinc-200'}`}>
+        {status}
+      </span>
+    );
+  };
 
   return (
     <div className="space-y-8 max-w-6xl mx-auto">
-      
+
       {/* Vibe Banner: Commission Policy with Money/Dollar Icon */}
       <div className="bg-gradient-to-r from-emerald-950 via-zinc-900 to-black text-paper rounded-2xl p-6 shadow-md border border-emerald-900/40 relative overflow-hidden flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div className="absolute -right-10 -bottom-10 w-48 h-48 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
@@ -120,7 +248,7 @@ export const TalentEarningsTab: React.FC = () => {
 
       {/* Financial Overview Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        
+
         {/* Lifetime Earnings Card */}
         <div className="bg-white rounded-2xl p-6 shadow-xs border border-line hover:border-emerald-500/50 transition-all group">
           <div className="flex items-center justify-between text-ink-400 mb-3">
@@ -157,11 +285,12 @@ export const TalentEarningsTab: React.FC = () => {
                 <CheckCircle2 className="w-5 h-5" />
               </div>
             </div>
-            <p className="text-4xl font-display font-bold text-white tracking-tight relative z-10">{formatCurrency(netCompleted)}</p>
+            <p className="text-4xl font-display font-bold text-white tracking-tight relative z-10">{formatCurrency(availableToWithdraw)}</p>
           </div>
-          <button 
-            onClick={() => alert('Payout request initiated! Funds will reflect in your bank account within 1-3 business days.')}
-            className="mt-5 w-full bg-emerald-500 hover:bg-emerald-400 text-black text-xs uppercase font-bold tracking-wider py-3 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer relative z-10"
+          <button
+            onClick={openModal}
+            disabled={availableToWithdraw <= 0}
+            className="mt-5 w-full bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-700 disabled:text-zinc-400 disabled:cursor-not-allowed text-black text-xs uppercase font-bold tracking-wider py-3 rounded-xl transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer relative z-10"
           >
             <Landmark className="w-4 h-4" /> Request Payout to Bank
           </button>
@@ -230,6 +359,93 @@ export const TalentEarningsTab: React.FC = () => {
         )}
       </div>
 
+      {/* Payout History */}
+      <div className="bg-white rounded-2xl shadow-xs border border-line overflow-hidden">
+        <div className="px-6 py-5 border-b border-line bg-paper-100/30">
+          <h3 className="font-display font-bold text-ink text-lg">Payout History</h3>
+        </div>
+        {payoutsLoading ? (
+          <div className="py-10 flex items-center justify-center">
+            <Loader2 className="w-5 h-5 text-ink animate-spin" />
+          </div>
+        ) : payouts.length === 0 ? (
+          <div className="py-12 text-center">
+            <p className="text-sm text-zinc-400">No payout requests yet.</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-line">
+            {payouts.map((p) => {
+              const last4 = p.account_number.slice(-4);
+              return (
+                <div key={p.id} className="p-4 flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <p className="text-sm font-semibold text-ink">{formatCurrency(p.amount)}</p>
+                    <p className="text-xs text-zinc-500">
+                      {new Date(p.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} · {p.bank_name} · ••••{last4}
+                    </p>
+                  </div>
+                  {statusBadge(p.status)}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Payout Modal */}
+      {showModal && (
+        <div className="fixed inset-0 bg-ink/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setShowModal(false)}>
+          <div className="bg-zinc-900 border border-emerald-900/40 text-paper rounded-2xl p-6 max-w-md w-full shadow-2xl relative" onClick={(e) => e.stopPropagation()}>
+            <button onClick={() => setShowModal(false)} className="absolute top-4 right-4 text-zinc-400 hover:text-white">
+              <X className="w-5 h-5" />
+            </button>
+            <h3 className="font-display font-bold text-lg text-white mb-4">Request Payout to Bank</h3>
+            {error && (
+              <div className="mb-3 text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg p-2">{error}</div>
+            )}
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-zinc-300 mb-1">Bank Name</label>
+                <select value={bankName} onChange={(e) => setBankName(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded">
+                  {SA_BANKS.map((b) => <option key={b} value={b}>{b}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-zinc-300 mb-1">Account Holder</label>
+                <input value={accountHolder} onChange={(e) => setAccountHolder(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
+              </div>
+              <div>
+                <label className="block font-semibold text-zinc-300 mb-1">Account Number</label>
+                <input value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
+              </div>
+              <div>
+                <label className="block font-semibold text-zinc-300 mb-1">Branch Code (optional)</label>
+                <input value={branchCode} onChange={(e) => setBranchCode(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
+              </div>
+              <div>
+                <label className="block font-semibold text-zinc-300 mb-1">Account Type</label>
+                <select value={accountType} onChange={(e) => setAccountType(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded">
+                  {ACCOUNT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold text-zinc-300 mb-1">Amount (max {formatCurrency(availableToWithdraw)})</label>
+                <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-3 mt-5 pt-3 border-t border-zinc-700">
+              <button onClick={() => setShowModal(false)} className="btn-outline px-4 py-2 text-xs uppercase tracking-wide-sm text-zinc-300">Cancel</button>
+              <button
+                onClick={handleSubmit}
+                disabled={submitting}
+                className="bg-emerald-500 hover:bg-emerald-400 disabled:bg-emerald-700 text-black px-5 py-2 text-xs uppercase font-semibold rounded tracking-wide-sm flex items-center gap-1.5"
+              >
+                {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />} Submit Request
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

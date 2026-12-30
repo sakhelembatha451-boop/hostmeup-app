@@ -38,6 +38,10 @@ export default function AdminDashboard() {
   const [filter, setFilter] = useState<string>('all');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
+  // Payout Requests state
+  const [payoutRequests, setPayoutRequests] = useState<any[]>([]);
+  const [payoutsLoading, setPayoutsLoading] = useState(true);
+
   // Modals State
   const [selectedBooking, setSelectedBooking] = useState<AdminBookingView | null>(null);
   const [reportBooking, setReportBooking] = useState<AdminBookingView | null>(null);
@@ -135,6 +139,46 @@ export default function AdminDashboard() {
   useEffect(() => {
     loadAllBookings(true);
   }, [loadAllBookings]);
+
+  const loadPayoutRequests = useCallback(async () => {
+    setPayoutsLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from('payout_requests')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      setPayoutRequests(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Error fetching payout requests:', err);
+      setPayoutRequests([]);
+    } finally {
+      setPayoutsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPayoutRequests();
+  }, [loadPayoutRequests]);
+
+  const updatePayoutStatus = async (id: string, newStatus: 'paid' | 'rejected') => {
+    try {
+      const { error } = await supabase
+        .from('payout_requests')
+        .update({
+          status: newStatus,
+          processed_at: newStatus === 'paid' ? new Date().toISOString() : undefined,
+        })
+        .eq('id', id)
+        .select('id');
+
+      if (error) throw error;
+      await loadPayoutRequests();
+    } catch (err) {
+      console.error('Error updating payout request:', err);
+      alert('Could not update payout request.');
+    }
+  };
 
   // Status Badge Renderer
   const renderCustomStatusBadge = (booking: AdminBookingView) => {
@@ -269,6 +313,65 @@ export default function AdminDashboard() {
             <div className="font-display text-3xl font-bold text-ink-500 mb-1">{formatCurrency(totalOutstandingBalance)}</div>
             <div className="text-xs uppercase tracking-wide-sm text-ink-400">Remaining Balance Due</div>
           </div>
+        </div>
+
+        {/* Payout Requests */}
+        <div className="mb-10 border-y border-line py-6">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <p className="text-xs uppercase tracking-wide-sm text-ink-400 mb-1">Payout Requests</p>
+              <h2 className="font-display text-2xl font-bold text-ink">Withdrawal Requests</h2>
+            </div>
+          </div>
+          {payoutsLoading ? (
+            <div className="py-10 flex items-center justify-center">
+              <Loader2 className="w-5 h-5 text-ink animate-spin" />
+            </div>
+          ) : payoutRequests.length === 0 ? (
+            <div className="p-12 text-center border border-line bg-paper rounded-2xl">
+              <p className="text-ink-400">No payout requests found.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {payoutRequests.map((p) => {
+                const last4 = (p.account_number || '').slice(-4);
+                return (
+                  <div key={p.id} className="border border-line p-4 bg-paper rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="font-display font-semibold text-ink">{formatCurrency(Number(p.amount))}</p>
+                      <p className="text-xs text-zinc-500">
+                        {p.account_holder} · {p.bank_name} · ••••{last4} · {p.account_type}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {new Date(p.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 w-full sm:w-auto">
+                      <span className={`text-xs font-bold uppercase tracking-wider px-2 py-0.5 rounded ${p.status === 'pending' ? 'bg-amber-50 text-amber-700 border-amber-200 border' : p.status === 'paid' ? 'bg-emerald-50 text-emerald-700 border-emerald-200 border' : p.status === 'rejected' ? 'bg-red-50 text-red-700 border-red-200 border' : 'bg-blue-50 text-blue-700 border-blue-200 border'}`}>
+                        {p.status}
+                      </span>
+                      {p.status === 'pending' && (
+                        <>
+                          <button
+                            onClick={() => updatePayoutStatus(p.id, 'paid')}
+                            className="text-xs px-3 py-1 bg-emerald-500 text-black hover:bg-emerald-400 rounded font-semibold uppercase tracking-wider transition-all"
+                          >
+                            Mark Paid
+                          </button>
+                          <button
+                            onClick={() => updatePayoutStatus(p.id, 'rejected')}
+                            className="text-xs px-3 py-1 border border-red-200 text-red-600 hover:bg-red-50 rounded font-semibold uppercase tracking-wider transition-all"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Filters */}
