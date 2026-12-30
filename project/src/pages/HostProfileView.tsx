@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
-import { Star, MapPin, ArrowLeft, Loader2, Image as ImageIcon, Calendar, PartyPopper, Trash2 } from 'lucide-react';
+import { Star, MapPin, ArrowLeft, ArrowRight, X, Loader2, Image as ImageIcon, Calendar, PartyPopper, Trash2 } from 'lucide-react';
 
 interface ReviewItem {
   id: string;
@@ -34,10 +34,16 @@ interface HostProfileData {
 
 export default function HostProfileView() {
   const { id } = useParams<{ id: string }>();
-  const { user } = useAuth();
+  const { session } = useAuth();
+  const user = session?.user ?? null;
   const [host, setHost] = useState<HostProfileData | null>(null);
   const [reviews, setReviews] = useState<ReviewItem[]>([]);
   const [pastEvents, setPastEvents] = useState<EventPost[]>([]);
+  const [recaps, setRecaps] = useState<any[]>([]);
+  const [hasBooking, setHasBooking] = useState<boolean>(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxPhotos, setLightboxPhotos] = useState<string[]>([]);
+  const [lightboxIndex, setLightboxIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'reviews' | 'events'>('reviews');
@@ -112,6 +118,39 @@ export default function HostProfileView() {
         })));
       }
 
+      // Booking access check for signed-in viewer
+      if (user?.id && user.id !== id) {
+        const { data: accessRows } = await supabase
+          .from('bookings')
+          .select('id')
+          .eq('host_id', id)
+          .or(`client_id.eq.${user.id},artist_id.eq.${user.id}`)
+          .limit(1);
+        setHasBooking(Boolean(accessRows && accessRows.length > 0));
+      } else if (user?.id === id) {
+        setHasBooking(true);
+      } else {
+        setHasBooking(false);
+      }
+
+      // Load host_event_recaps (published to everyone; drafts only to host owner)
+      try {
+        let recapQuery = supabase
+          .from('host_event_recaps')
+          .select('id, booking_id, host_id, event_title, area_label, summary, talent_category_label, photo_urls, published, created_at')
+          .eq('host_id', id)
+          .order('created_at', { ascending: false });
+
+        if (user?.id !== id) {
+          recapQuery = recapQuery.eq('published', true);
+        }
+
+        const { data: recapData } = await recapQuery;
+        if (recapData) setRecaps(recapData);
+      } catch (e) {
+        console.error('Error loading host event recaps:', e);
+      }
+
     } catch (err) {
       console.error('Error loading host view:', err);
     } finally {
@@ -162,6 +201,25 @@ export default function HostProfileView() {
         <Link to="/artists" className="btn-primary px-5 py-2.5 text-xs uppercase tracking-wide-sm">
           Back to Browse
         </Link>
+      </div>
+    );
+  }
+
+  const isHostOwner = Boolean(user && user.id === id);
+  const canView = isHostOwner || hasBooking;
+
+  if (!canView) {
+    return (
+      <div className="min-h-screen bg-paper flex flex-col items-center justify-center p-6 text-center">
+        <h2 className="font-display text-2xl font-bold text-ink mb-2">Private Host Profile</h2>
+        <p className="text-xs text-ink-500 max-w-md">
+          Host profiles and past event recaps are only visible to talent booked with that host.
+        </p>
+        {!user && (
+          <Link to="/login" className="btn-primary px-5 py-2.5 text-xs uppercase tracking-wide-sm mt-4">
+            Sign In
+          </Link>
+        )}
       </div>
     );
   }
@@ -231,8 +289,7 @@ export default function HostProfileView() {
             ) : (
               <div className="space-y-4">
                 {reviews.map((review) => {
-                  // FORCED TRUE FOR TESTING: This will make the trash icon appear immediately on all reviews
-                  const isAuthor = true; 
+                  const isAuthor = Boolean(user && review.reviewer_id === user.id); 
 
                   return (
                     <div key={review.id} className="border border-line bg-white p-6 space-y-3 shadow-xs">
@@ -301,7 +358,54 @@ export default function HostProfileView() {
 
         {activeTab === 'events' && (
           <div className="space-y-4">
-            {pastEvents.length === 0 ? (
+            {recaps.length > 0 ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {recaps.map((recap) => {
+                  const photos: string[] = recap.photo_urls || [];
+                  const cover = photos[0];
+                  return (
+                    <div key={recap.id} className="border border-line bg-white p-5 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-sm inline-flex items-center gap-1">
+                          <PartyPopper className="w-3 h-3 text-emerald-600" /> Verified HostMeUp Event
+                        </span>
+                        {recap.created_at && (
+                          <span className="text-[10px] text-ink-400 flex items-center gap-1">
+                            <Calendar className="w-3 h-3" />
+                            {new Date(recap.created_at).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+                          </span>
+                        )}
+                      </div>
+
+                      {cover ? (
+                        <img src={cover} alt={recap.event_title} className="w-full max-h-96 object-contain bg-black/5 cursor-zoom-in border border-line" onClick={() => { setLightboxPhotos(photos); setLightboxIndex(0); setLightboxOpen(true); }} />
+                      ) : (
+                        <div className="w-full h-32 bg-paper-100 border border-line flex items-center justify-center text-ink-400 text-xs gap-1.5">
+                          <ImageIcon className="w-4 h-4" /> Event Completed
+                        </div>
+                      )}
+
+                      {photos.length > 1 && (
+                        <div className="flex gap-2">
+                          {photos.slice(1).map((p, idx) => (
+                            <img key={idx} src={p} alt="" className="w-14 h-14 object-cover object-center cursor-zoom-in border border-line" onClick={() => { setLightboxPhotos(photos); setLightboxIndex(idx + 1); setLightboxOpen(true); }} />
+                          ))}
+                        </div>
+                      )}
+
+                      <h3 className="font-display font-semibold text-ink text-base">{recap.event_title}</h3>
+                      {recap.area_label && <p className="text-xs text-ink-400">{recap.area_label}</p>}
+                      {recap.summary && <p className="text-xs text-ink-600">{recap.summary}</p>}
+                      {recap.talent_category_label && (
+                        <span className="inline-block px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-purple-50 text-purple-800 border border-purple-200 rounded-sm">
+                          {recap.talent_category_label}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : pastEvents.length === 0 ? (
               <div className="border border-line bg-white p-8 text-center space-y-1">
                 <p className="text-xs text-ink-500">No past event records found for this host.</p>
               </div>
@@ -323,17 +427,9 @@ export default function HostProfileView() {
 
                     <h3 className="font-display font-semibold text-ink text-base">{evt.title}</h3>
 
-                    {evt.media_url ? (
-                      evt.media_type === 'video' ? (
-                        <video src={evt.media_url} controls className="w-full h-48 object-cover border border-line" />
-                      ) : (
-                        <img src={evt.media_url} alt={evt.title} className="w-full h-48 object-cover border border-line" />
-                      )
-                    ) : (
-                      <div className="w-full h-32 bg-paper-100 border border-line flex items-center justify-center text-ink-400 text-xs gap-1.5">
-                        <ImageIcon className="w-4 h-4" /> Event Completed
-                      </div>
-                    )}
+                    <div className="w-full h-32 bg-paper-100 border border-line flex items-center justify-center text-ink-400 text-xs gap-1.5">
+                      <ImageIcon className="w-4 h-4" /> Event Completed
+                    </div>
                   </div>
                 ))}
               </div>
@@ -342,6 +438,69 @@ export default function HostProfileView() {
         )}
 
       </div>
+
+      {lightboxOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-ink/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"
+          onClick={() => setLightboxOpen(false)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setLightboxOpen(false);
+            else if (e.key === 'ArrowLeft' && lightboxIndex > 0) setLightboxIndex(lightboxIndex - 1);
+            else if (e.key === 'ArrowRight' && lightboxIndex < lightboxPhotos.length - 1) setLightboxIndex(lightboxIndex + 1);
+          }}
+        >
+          <div
+            className="bg-paper border border-line p-6 max-w-[92vw] max-h-[85vh] relative shadow-2xl flex flex-col items-center"
+            onClick={(e) => e.stopPropagation()}
+            tabIndex={-1}
+            onFocus={() => {}}
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(false)}
+              className="absolute top-4 right-4 text-paper hover:text-ink-100 transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="relative flex items-center justify-center w-full max-h-[70vh]">
+              {lightboxIndex > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxIndex(lightboxIndex - 1);
+                  }}
+                  className="absolute left-0 text-paper hover:text-ink-100 transition-colors z-10"
+                >
+                  <ArrowLeft className="w-6 h-6" />
+                </button>
+              )}
+              <img
+                src={lightboxPhotos[lightboxIndex]}
+                alt=""
+                className="max-w-full max-h-full object-contain"
+              />
+              {lightboxIndex < lightboxPhotos.length - 1 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxIndex(lightboxIndex + 1);
+                  }}
+                  className="absolute right-0 text-paper hover:text-ink-100 transition-colors z-10"
+                >
+                  <ArrowRight className="w-6 h-6" />
+                </button>
+              )}
+            </div>
+
+            <div className="mt-3 text-[10px] text-ink-400">
+              {lightboxIndex + 1} of {lightboxPhotos.length}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
