@@ -33,6 +33,7 @@ export const TalentEarningsTab: React.FC = () => {
   const [payouts, setPayouts] = useState<PayoutRequest[]>([]);
   const [payoutsLoading, setPayoutsLoading] = useState(false);
   const [showModal, setShowModal] = useState(false);
+  const [useSavedBank, setUseSavedBank] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -155,15 +156,38 @@ export const TalentEarningsTab: React.FC = () => {
   ) / 100;
   const availableToWithdraw = Math.max(0, Math.round((unlockedNet - reservedOrPaid) * 100) / 100);
 
+  const latestBankDetails = payouts.length > 0 ? payouts[0] : null;
+
   const openModal = () => {
-    setBankName('FNB');
-    setAccountHolder('');
-    setAccountNumber('');
-    setBranchCode('');
-    setAccountType('savings');
-    setAmount(availableToWithdraw.toFixed(2));
     setError(null);
+    if (latestBankDetails) {
+      setUseSavedBank(true);
+      setBankName(latestBankDetails.bank_name);
+      setAccountHolder(latestBankDetails.account_holder);
+      setAccountNumber(latestBankDetails.account_number);
+      setBranchCode(latestBankDetails.branch_code || '');
+      setAccountType(latestBankDetails.account_type);
+    } else {
+      setUseSavedBank(false);
+      setBankName('FNB');
+      setAccountHolder('');
+      setAccountNumber('');
+      setBranchCode('');
+      setAccountType('savings');
+    }
+    setAmount(availableToWithdraw.toFixed(2));
     setShowModal(true);
+  };
+
+  const switchToEdit = () => {
+    if (latestBankDetails) {
+      setBankName(latestBankDetails.bank_name);
+      setAccountHolder(latestBankDetails.account_holder);
+      setAccountNumber(latestBankDetails.account_number);
+      setBranchCode(latestBankDetails.branch_code || '');
+      setAccountType(latestBankDetails.account_type);
+    }
+    setUseSavedBank(false);
   };
 
   const handleSubmit = async () => {
@@ -403,36 +427,91 @@ export const TalentEarningsTab: React.FC = () => {
             {error && (
               <div className="mb-3 text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg p-2">{error}</div>
             )}
-            <div className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-zinc-300 mb-1">Bank Name</label>
+            {useSavedBank && latestBankDetails ? (
+              <div className="bg-zinc-800/50 border border-zinc-700 rounded-xl p-3 mb-3 space-y-2">
+                <div className="flex items-center gap-2">
+                  <Landmark className="w-4 h-4 text-emerald-400" />
+                  <span className="text-xs font-semibold text-zinc-200 uppercase tracking-wider">Saved bank account</span>
+                </div>
+                <div className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>Bank</span>
+                    <span className="text-right font-medium">{latestBankDetails.bank_name}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Account holder</span>
+                    <span className="text-right font-medium">{latestBankDetails.account_holder}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Account number</span>
+                    <span className="text-right font-medium">••••{latestBankDetails.account_number.slice(-4)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Account type</span>
+                    <span className="text-right font-medium">{latestBankDetails.account_type}</span>
+                  </div>
+                  {latestBankDetails.branch_code && (
+                    <div className="flex justify-between">
+                      <span>Branch code</span>
+                      <span className="text-right font-medium">{latestBankDetails.branch_code}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span>Amount</span>
+                    <span className="text-right font-medium text-emerald-400">R{availableToWithdraw.toFixed(2)}</span>
+                  </div>
+                </div>
+                <div className="mt-2">
+                  <label className="block font-semibold text-zinc-300 mb-1">Amount (max {formatCurrency(availableToWithdraw)})</label>
+                  <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
+                </div>
+                <button
+                  onClick={switchToEdit}
+                  className="mt-2 w-full text-xs text-emerald-400 hover:text-emerald-300 underline underline-offset-4"
+                >
+                  Change Bank Details
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-semibold text-zinc-300">Bank Name</label>
+                  {latestBankDetails && (
+                    <button
+                      onClick={() => setUseSavedBank(true)}
+                      className="text-xs text-emerald-400 hover:text-emerald-300 underline underline-offset-4"
+                    >
+                      Use Saved Account
+                    </button>
+                  )}
+                </div>
                 <select value={bankName} onChange={(e) => setBankName(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded">
                   {SA_BANKS.map((b) => <option key={b} value={b}>{b}</option>)}
                 </select>
+                <div>
+                  <label className="block font-semibold text-zinc-300 mb-1">Account Holder</label>
+                  <input value={accountHolder} onChange={(e) => setAccountHolder(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-zinc-300 mb-1">Account Number</label>
+                  <input value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-zinc-300 mb-1">Branch Code (optional)</label>
+                  <input value={branchCode} onChange={(e) => setBranchCode(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-zinc-300 mb-1">Account Type</label>
+                  <select value={accountType} onChange={(e) => setAccountType(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded">
+                    {ACCOUNT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-zinc-300 mb-1">Amount (max {formatCurrency(availableToWithdraw)})</label>
+                  <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
+                </div>
               </div>
-              <div>
-                <label className="block font-semibold text-zinc-300 mb-1">Account Holder</label>
-                <input value={accountHolder} onChange={(e) => setAccountHolder(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
-              </div>
-              <div>
-                <label className="block font-semibold text-zinc-300 mb-1">Account Number</label>
-                <input value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
-              </div>
-              <div>
-                <label className="block font-semibold text-zinc-300 mb-1">Branch Code (optional)</label>
-                <input value={branchCode} onChange={(e) => setBranchCode(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
-              </div>
-              <div>
-                <label className="block font-semibold text-zinc-300 mb-1">Account Type</label>
-                <select value={accountType} onChange={(e) => setAccountType(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded">
-                  {ACCOUNT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block font-semibold text-zinc-300 mb-1">Amount (max {formatCurrency(availableToWithdraw)})</label>
-                <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} className="w-full border border-zinc-700 bg-zinc-800 text-white p-2 rounded" />
-              </div>
-            </div>
+            )}
             <div className="flex items-center justify-end gap-3 mt-5 pt-3 border-t border-zinc-700">
               <button onClick={() => setShowModal(false)} className="btn-outline px-4 py-2 text-xs uppercase tracking-wide-sm text-zinc-300">Cancel</button>
               <button
