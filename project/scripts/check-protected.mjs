@@ -19,6 +19,7 @@ const PROTECTED_FILES = [
   'project/src/pages/AdminDashboard.tsx',
   'project/supabase/migrations/20261230201000_add_payout_requests.sql',
   'project/supabase/migrations/20261231110500_add_payout_notifications.sql',
+  'project/src/pages/ArtistProfilePage.tsx',
 ];
 
 const allowed = (process.env.ALLOW_EDIT || '')
