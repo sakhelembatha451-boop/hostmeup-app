@@ -516,15 +516,15 @@ export default function ArtistProfilePage() {
   const rating = artist.rating || (reviews.length > 0 ? reviews.reduce((acc, r) => acc + r.rating, 0) / reviews.length : 0);
   const reviewCount = artist.review_count || reviews.length;
 
-  const galleryImages: string[] = Array.isArray(artist.gallery_urls) && artist.gallery_urls.length > 0
-    ? artist.gallery_urls
-    : Array.isArray(artist.gallery) && artist.gallery.length > 0
-    ? artist.gallery
-    : Array.isArray(artist.portfolio_urls) && artist.portfolio_urls.length > 0
-    ? artist.portfolio_urls
-    : Array.isArray(artist.media_urls) && artist.media_urls.length > 0
-    ? artist.media_urls
-    : [];
+  const allImages: string[] = [
+    ...(Array.isArray(artist.gallery_urls) ? artist.gallery_urls : []),
+    ...(Array.isArray(artist.gallery) ? artist.gallery : []),
+    ...(Array.isArray(artist.portfolio_urls) ? artist.portfolio_urls : []),
+    ...(Array.isArray(artist.media_urls) ? artist.media_urls : []),
+  ].filter((u): u is string => typeof u === 'string' && u.length > 0);
+
+  // Deduplicate while keeping upload order; no slice cap so every photo renders.
+  const galleryImages: string[] = allImages.filter((url, index) => allImages.indexOf(url) === index);
 
   return (
     <div className="min-h-screen bg-paper py-12 px-6 lg:px-12">
