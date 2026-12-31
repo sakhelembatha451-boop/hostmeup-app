@@ -13,12 +13,14 @@ BEGIN
     FOR v_admin IN
       SELECT id FROM public.profiles WHERE is_admin = true
     LOOP
-      INSERT INTO public.notifications (user_id, type, title, body, read)
+      INSERT INTO public.notifications (user_id, type, title, message, link, read, is_read)
       VALUES (
         v_admin.id,
         'booking',
         'New Payout Request (' || v_amount || ')',
-        NEW.account_holder || ' requested ' || v_amount || ' to ' || NEW.bank_name || ' (••••' || v_last4 || '). Review it on /admin.',
+        NEW.account_holder || ' requested ' || v_amount || ' to ' || NEW.bank_name || ' (••••' || v_last4 || ').',
+        '/admin',
+        false,
         false
       );
     END LOOP;
@@ -27,21 +29,25 @@ BEGIN
 
   IF TG_OP = 'UPDATE' AND OLD.status IS DISTINCT FROM NEW.status THEN
     IF NEW.status IN ('approved', 'paid') THEN
-      INSERT INTO public.notifications (user_id, type, title, body, read)
+      INSERT INTO public.notifications (user_id, type, title, message, link, read, is_read)
       VALUES (
         NEW.user_id,
         'booking',
         'Payout Successful (' || v_amount || ')',
         'Your payout is successful. Money will reflect in your account within 1-3 working days (' || NEW.bank_name || ' ••••' || v_last4 || ').',
+        '/artist-earnings',
+        false,
         false
       );
     ELSIF NEW.status = 'rejected' THEN
-      INSERT INTO public.notifications (user_id, type, title, body, read)
+      INSERT INTO public.notifications (user_id, type, title, message, link, read, is_read)
       VALUES (
         NEW.user_id,
         'booking',
         'Payout Request Rejected (' || v_amount || ')',
         'Your payout request of ' || v_amount || ' to ' || NEW.bank_name || ' (••••' || v_last4 || ') was rejected. The amount is back in your available balance.',
+        '/artist-earnings',
+        false,
         false
       );
     END IF;
