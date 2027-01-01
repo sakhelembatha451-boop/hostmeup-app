@@ -102,6 +102,13 @@ export default function ArtistDashboard() {
   const [reviewBookingTarget, setReviewBookingTarget] = useState<BookingWithHost | null>(null);
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
 
+  // Safety report / emergency cancel modal state
+  const [safetyBookingTarget, setSafetyBookingTarget] = useState<BookingWithHost | null>(null);
+  const [safetyAlertType, setSafetyAlertType] = useState<'report_host' | 'emergency_cancel'>('report_host');
+  const [safetyReason, setSafetyReason] = useState('');
+  const [safetySeverity, setSafetySeverity] = useState<'high' | 'critical'>('high');
+  const [safetySubmitting, setSafetySubmitting] = useState(false);
+
   // Pitch Modal State
   const [selectedGigForPitch, setSelectedGigForPitch] = useState<Gig | null>(null);
   const [isPitchModalOpen, setIsPitchModalOpen] = useState(false);
@@ -512,8 +519,8 @@ export default function ArtistDashboard() {
         );
       }
 
-      alert(isRemainingBalancePayment 
-        ? 'Remaining balance payment verified & confirmed! Booking is now fully paid.' 
+      alert(isRemainingBalancePayment
+        ? 'Remaining balance payment verified & confirmed! Booking is now fully paid.'
         : 'Payment confirmed successfully! Host event pass unlocked.'
       );
       await loadDashboardData(false);
@@ -522,6 +529,116 @@ export default function ArtistDashboard() {
       alert(`Could not confirm payment: ${err?.message || 'Please try again.'}`);
     } finally {
       setUpdatingId(null);
+    }
+  };
+
+  const handleSubmitSafetyReport = async () => {
+    if (!safetyBookingTarget || !profile?.id || !safetyReason.trim()) return;
+
+    setSafetySubmitting(true);
+    try {
+      const targetBooking = safetyBookingTarget;
+      const geo = safetyBookingTarget?.geo_captured
+        ? { last_lat: safetyBookingTarget.last_lat, last_lng: safetyBookingTarget.last_lng, location_accuracy_m: safetyBookingTarget.location_accuracy_m, location_captured_at: safetyBookingTarget.location_captured_at }
+        : null;
+
+      // Capture location if geolocation available and not already captured
+      let lat = geo?.last_lat;
+      let lng = geo?.last_lng;
+      let accuracy = geo?.location_accuracy_m;
+      let capturedAt = geo?.location_captured_at;
+
+      if (!lat && navigator.geolocation && safetySeverity === 'critical') {
+        try {
+          const position = await new Promise<(geo: Coordinates) => void>((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(
+              (pos) => resolve(pos.coords),
+              (err) => reject(err),
+              { timeout: 6000, maximumAge: 0 }
+            );
+          });
+          lat = position.latitude;
+          lng = position.longitude;
+          accuracy = position.accuracy;
+          capturedAt = new Date().toISOString();
+        } catch (geoErr) {
+          // Never block submit if declined - just proceed without location
+          console.debug('Geolocation declined or timed out:', geoErr);
+        }
+      }
+
+      if (safetyAlertType === 'emergency_cancel') {
+        const { error: cancelError } = await supabase
+          .from('bookings')
+          .update({ status: 'cancelled' })
+          .eq('id', targetBooking.id)
+          .select('id');
+
+        if (cancelError) throw cancelError;
+      }
+
+      const { data, error } = await supabase
+        .from('safety_alerts')
+        .insert({
+          user_id: profile.id,
+          reporter_id: profile.id,
+          reported_host_id: targetBooking.host_id ?? targetBooking.client_id ?? null,
+          booking_id: targetBooking.id,
+          alert_type: safetyAlertType,
+          severity: safetySeverity,
+          details: { reason: safetyReason.trim() },
+          cancelled_booking: safetyAlertType === 'emergency_cancel',
+          status: 'open',
+          ...(lat !== undefined && lng !== undefined ? { last_lat: lat, last_lng: lng, location_accuracy_m: accuracy, location_captured_at: capturedAt } : {}),
+        })
+        .select('id');
+
+      if (error) throw error;
+
+      if (!data || data.length === 0) {
+        throw new Error('Safety report was not recorded. Please try again.');
+      }
+
+      const insertedId = data[0].id;
+
+      // For critical severity, queue emergency SMS to contact
+      if (safetySeverity === 'critical') {
+        try {
+          await supabase.functions.invoke('notify-emergency-contact', {
+            body: { alert_id: insertedId },
+          });
+        } catch (fnErr) {
+          // Never fail the insert if function not deployed yet
+          console.debug('Emergency contact function not deployed yet:', fnErr);
+        }
+      }
+
+      try {
+        const hostId = targetBooking.host_id ?? targetBooking.client_id;
+        if (hostId) {
+          await createNotification(
+            hostId,
+            'system',
+            'Safety Report Submitted',
+            `A safety report has been submitted for booking "${targetBooking.event_name || 'Untitled Event'}" and is under review.`,
+            '/admin/safety',
+            targetBooking.id
+          );
+        }
+      } catch (notifErr) {
+        console.error('Failed to create safety notification:', notifErr);
+      }
+
+      setSafetyBookingTarget(null);
+      setSafetyReason('');
+      await loadDashboardData(false);
+
+      alert('Safety report submitted successfully. It has been sent to platform admins for review.');
+    } catch (err: any) {
+      console.error('Error submitting safety report:', err);
+      alert(`Could not submit safety report: ${err?.message || 'Please try again.'}`);
+    } finally {
+      setSafetySubmitting(false);
     }
   };
 
@@ -921,6 +1038,18 @@ export default function ArtistDashboard() {
                                   className="btn-outline inline-flex items-center gap-1.5 px-3 py-1.5 text-xs uppercase tracking-wide-sm">
                                   <MessageSquare className="w-3.5 h-3.5" /> Message Host
                                 </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSafetyBookingTarget(booking);
+                                    setSafetyAlertType('report_host');
+                                    setSafetyReason('');
+                                    setSafetySeverity('high');
+                                  }}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold uppercase tracking-wide-sm text-amber-800 border border-amber-200 hover:bg-amber-50 rounded transition-colors">
+                                  <ShieldAlert className="w-3.5 h-3.5" /> Safety / Report
+                                </button>
                               </>
                             )}
                           </div>
@@ -1069,11 +1198,23 @@ export default function ArtistDashboard() {
                     <MessageSquare className="w-3.5 h-3.5" /> Message Host
                   </button>
 
-                  <button 
-                    onClick={() => setSelectedBooking(null)} 
-                    className="btn-primary px-6 py-2 text-xs uppercase tracking-wide-sm"
-                  >
+                  <button
+                    onClick={() => setSelectedBooking(null)}
+                    className="btn-primary px-6 py-2 text-xs uppercase tracking-wide-sm">
                     Close
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedBooking(null);
+                      setSafetyBookingTarget(selectedBooking);
+                      setSafetyAlertType('report_host');
+                      setSafetyReason('');
+                      setSafetySeverity('high');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold uppercase tracking-wide-sm text-amber-800 border border-amber-200 hover:bg-amber-50 rounded transition-colors">
+                    <ShieldAlert className="w-3.5 h-3.5" /> Safety / Report
                   </button>
                 </div>
 
@@ -1081,6 +1222,98 @@ export default function ArtistDashboard() {
             </div>
           );
         })()}
+
+        {/* Modal: Safety Report & Emergency Cancel */}
+        {safetyBookingTarget && (
+          <div className="fixed inset-0 bg-ink/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in" onClick={() => setSafetyBookingTarget(null)}>
+            <div className="bg-paper border border-line p-6 max-w-md w-full shadow-2xl relative max-h-[90vh] overflow-y-auto space-y-5" onClick={(e) => e.stopPropagation()}>
+              <button onClick={() => setSafetyBookingTarget(null)} className="absolute top-4 right-4 text-ink-400 hover:text-ink">
+                <X className="w-5 h-5" />
+              </button>
+
+              <div className="flex items-center gap-2 text-amber-700 font-bold mb-1">
+                <ShieldAlert className="w-5 h-5" /> Safety Report
+              </div>
+              <p className="text-xs text-ink-400 mb-4">{safetyBookingTarget.event_name || 'Untitled Event'} — {safetyBookingTarget.host?.full_name || 'Host'}</p>
+
+              <div className="space-y-3 text-sm">
+                <label className="block text-xs font-semibold uppercase tracking-wide-sm text-ink-400">What happened?</label>
+                <div className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSafetyAlertType('report_host')}
+                    className={`w-full text-left p-2.5 border rounded text-xs font-semibold uppercase tracking-wide-sm flex items-center gap-2 justify-between ${safetyAlertType === 'report_host' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'bg-white border-line text-ink hover:bg-paper-100'}`}
+                  >
+                    <span>Report Host or Gig</span>
+                    <span className="text-[10px] opacity-70">{safetyAlertType === 'report_host' ? 'Selected' : 'Booking status unchanged'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSafetyAlertType('emergency_cancel')}
+                    className={`w-full text-left p-2.5 border rounded text-xs font-semibold uppercase tracking-wide-sm flex items-center gap-2 justify-between ${safetyAlertType === 'emergency_cancel' ? 'bg-red-50 border-red-200 text-red-800' : 'bg-white border-line text-ink hover:bg-paper-100'}`}
+                  >
+                    <span>Emergency Cancel (Unsafe)</span>
+                    <span className="text-[10px] opacity-70">{safetyAlertType === 'emergency_cancel' ? 'Selected' : 'Cancels this booking'}</span>
+                  </button>
+                </div>
+
+                <label className="block text-xs font-semibold uppercase tracking-wide-sm text-ink-400">Reason (required)</label>
+                <textarea
+                  value={safetyReason}
+                  onChange={(e) => setSafetyReason(e.target.value)}
+                  rows={3}
+                  placeholder="Describe what happened..."
+                  className="w-full p-2 border border-line rounded text-xs text-ink focus:ring-1 focus:ring-amber-500 outline-none"
+                />
+
+                <label className="block text-xs font-semibold uppercase tracking-wide-sm text-ink-400">Severity</label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSafetySeverity('high')}
+                    className={`flex-1 p-2 rounded text-xs font-semibold uppercase tracking-wide-sm border ${safetySeverity === 'high' ? 'bg-amber-50 border-amber-200 text-amber-800' : 'border-line text-ink hover:bg-paper-100'}`}
+                  >
+                    High
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSafetySeverity('critical')}
+                    className={`flex-1 p-2 rounded text-xs font-semibold uppercase tracking-wide-sm border ${safetySeverity === 'critical' ? 'bg-red-50 border-red-200 text-red-800' : 'border-line text-ink hover:bg-paper-100'}`}
+                  >
+                    Critical
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-3 bg-amber-50 border border-amber-100 rounded text-xs text-amber-900 space-y-1">
+                <p className="font-semibold">Immediate physical danger?</p>
+                <p>In South Africa, call <b>SAPS 10111</b> or <b>112</b> from a mobile phone.</p>
+              </div>
+
+              <div className="pt-4 border-t border-line flex items-center justify-between gap-3">
+                <button
+                  onClick={() => setSafetyBookingTarget(null)}
+                  className="btn-outline inline-flex items-center gap-1.5 px-4 py-2 text-xs uppercase tracking-wide-sm flex-1">
+                  <X className="w-3.5 h-3.5" /> Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSubmitSafetyReport}
+                  disabled={safetySubmitting || !safetyReason.trim()}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs uppercase tracking-wide-sm font-bold flex-1 ${safetyReason.trim() ? 'bg-ink text-paper hover:bg-ink/90 border-ink' : 'bg-paper-200 text-ink-400 border-line cursor-not-allowed'}`}
+                >
+                  {safetySubmitting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <>
+                      <Send className="w-3.5 h-3.5" /> Submit Report
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Modal: Talent Verification (PIN Check-in) */}
         {activeVerifyBooking && (
