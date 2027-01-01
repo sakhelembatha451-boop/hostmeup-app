@@ -2,6 +2,7 @@ import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { LogOut, LayoutDashboard, User, Menu, X, Bell, Mail, Shield, ShieldCheck, AlertTriangle, Radio, Wallet } from 'lucide-react';
 import { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { supabase } from '@/lib/supabase';
 import { markNotificationRead, markAllNotificationsRead } from '@/lib/messaging';
 import type { Notification } from '@/types';
@@ -656,15 +657,21 @@ export default function Navbar() {
           </div>
         </div>
       )}
-      {readerOpen && readerNotif && (
-        <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4" onClick={() => setReaderOpen(false)}>
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
-            <h2 className="text-lg font-bold text-gray-900">{readerNotif.title}</h2>
-            <p className="text-sm text-gray-700 whitespace-pre-wrap">{String((readerNotif as any).message || (readerNotif as any).body || '')}</p>
-            <p className="text-xs text-gray-500">
-              {new Date(readerNotif.created_at as any).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+      {readerOpen && readerNotif && createPortal(
+        <div className="fixed inset-0 z-[100] bg-ink/50 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setReaderOpen(false)}>
+          <div className="bg-paper border border-line max-w-md w-full p-6 shadow-2xl space-y-4" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <span className="text-xs uppercase tracking-wide-sm text-ink-500 font-medium">SAFETY ADVISORY</span>
+              <button type="button" onClick={() => setReaderOpen(false)} aria-label="Close advisory" className="text-ink-400 hover:text-ink text-lg leading-none">×</button>
+            </div>
+            <h2 className="text-lg font-bold text-ink">{readerNotif.title}</h2>
+            <p className="text-xs text-ink-400">
+              From: HostMeUp Safety Team (Admin) &middot; {new Date(readerNotif.created_at as any).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
             </p>
-            <div className="flex gap-3 justify-between items-center">
+            <div className="border border-line p-4 text-sm leading-relaxed whitespace-pre-wrap">
+              {String((readerNotif as any).message || (readerNotif as any).body || '')}
+            </div>
+            <div className="flex items-center justify-between">
               <button
                 type="button"
                 onClick={() => { if (readerNotif) handleDeleteNotif(readerNotif.id); }}
@@ -673,12 +680,13 @@ export default function Navbar() {
                 Delete
               </button>
               <div className="flex gap-3">
-                <button onClick={() => setReaderOpen(false)} className="px-4 py-2 text-sm border rounded hover:bg-gray-50">Close</button>
-                <button onClick={() => { setReaderOpen(false); navigate('/artist-dashboard'); }} className="px-4 py-2 text-sm bg-amber-600 text-white rounded hover:bg-amber-700">Go to Dashboard</button>
+                <button type="button" onClick={() => setReaderOpen(false)} className="px-4 py-2 text-sm border rounded hover:bg-gray-50">Close</button>
+                <button type="button" onClick={() => { setReaderOpen(false); navigate('/artist-dashboard'); }} className="px-4 py-2 text-sm bg-amber-600 text-white rounded hover:bg-amber-700">Go to Dashboard</button>
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </nav>
   );
