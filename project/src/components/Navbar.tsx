@@ -14,6 +14,9 @@ export default function Navbar() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [readerNotif, setReaderNotif] = useState<Notification | null>(null);
+  const [selectedNotifIds, setSelectedNotifIds] = useState<string[]>([]);
 
   // Check user role strictly
   const isHost = profile?.role === 'host';
@@ -61,6 +64,10 @@ export default function Navbar() {
       );
     }
   }, []);
+
+  useEffect(() => {
+    if (!notifOpen) setSelectedNotifIds([]);
+  }, [notifOpen]);
 
   useEffect(() => {
     if (!profile?.id) return;
@@ -119,15 +126,28 @@ export default function Navbar() {
 
     const notifTitle = notif.title?.toLowerCase() || '';
     const notifType = (notif as any).type || '';
+    const notifAny = notif as any;
+    const rawLink = notifAny.link;
+
+    const isAdvisory =
+      !notifAny.conversation_id &&
+      !notifAny.booking_id &&
+      (!rawLink || rawLink === '' || rawLink === '/artist-dashboard') &&
+      !(notifTitle.includes('payout') || notifTitle.includes('earning') || notifTitle.includes('escrow'));
+
+    if (isAdvisory) {
+      setReaderNotif(notif);
+      setReaderOpen(true);
+      return;
+    }
 
     // If the notification has a custom link, route it to /inbox instead of /messages
-    const rawLink = (notif as any).link;
     if (rawLink) {
       const targetLink = rawLink.replace('/messages', '/inbox');
       navigate(targetLink);
-    } else if (notif.conversation_id) {
+    } else if (notifAny.conversation_id) {
       navigate(inboxPath);
-    } else if (notif.booking_id) {
+    } else if (notifAny.booking_id) {
       navigate(dashboardPath);
     } else if (notifType === 'pitch_received' || notifTitle.includes('pitch')) {
       navigate(isHost ? '/host-dashboard' : dashboardPath);
@@ -136,6 +156,76 @@ export default function Navbar() {
     } else {
       navigate(dashboardPath);
     }
+  };
+
+  const handleDeleteNotif = async (notifId: string) => {
+    if (!profile?.id) return;
+    const { data, error } = await supabase
+      .from('notifications')
+      .delete()
+      .eq('id', notifId)
+      .eq('user_id', profile.id)
+      .select('id');
+
+    if (error || !data || data.length === 0) {
+      alert('Could not delete this notification. Please try again.');
+      return;
+    }
+
+    setNotifications((prev) => {
+      const remaining = prev.filter((n) => n.id !== notifId);
+      setUnreadCount(
+        remaining.filter((n) => {
+          const isRead = (n as any).is_read ?? n.read;
+          return !isRead;
+        }).length
+      );
+      return remaining;
+    });
+
+    setReaderOpen((open) => {
+      if (open && readerNotif?.id === notifId) {
+        setReaderNotif(null);
+        return false;
+      }
+      return open;
+    });
+  };
+
+  const handleDeleteSelectedNotifs = async () => {
+    if (!profile?.id || selectedNotifIds.length === 0) return;
+    const { data, error } = await supabase
+      .from('notifications')
+      .delete()
+      .in('id', selectedNotifIds)
+      .eq('user_id', profile.id)
+      .select('id');
+
+    if (error || !data || data.length === 0) {
+      alert('Could not delete the selected notifications. Please try again.');
+      return;
+    }
+
+    const deletedIds = new Set(data.map((r: { id: string }) => r.id));
+    setNotifications((prev) => {
+      const remaining = prev.filter((n) => !deletedIds.has(n.id));
+      setUnreadCount(
+        remaining.filter((n) => {
+          const isRead = (n as any).is_read ?? n.read;
+          return !isRead;
+        }).length
+      );
+      return remaining;
+    });
+    setSelectedNotifIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+
+    setReaderOpen((open) => {
+      if (open && readerNotif && deletedIds.has(readerNotif.id)) {
+        setReaderNotif(null);
+        return false;
+      }
+      return open;
+    });
   };
 
   const handleMarkAllRead = async () => {
@@ -290,6 +380,20 @@ export default function Navbar() {
                               Mark all read
                             </button>
                           )}
+                          <button
+                            onClick={() => setSelectedNotifIds(selectedNotifIds.length > 0 ? [] : notifications.map((n) => n.id))}
+                            className="text-xs text-accent hover:text-accent-600"
+                          >
+                            {selectedNotifIds.length > 0 ? 'Clear' : 'Select all'}
+                          </button>
+                          {selectedNotifIds.length > 0 && (
+                            <button
+                              onClick={handleDeleteSelectedNotifs}
+                              className="text-xs text-red-500 hover:text-red-700"
+                            >
+                              Delete ({selectedNotifIds.length})
+                            </button>
+                          )}
                         </div>
                         <div className="max-h-80 overflow-y-auto">
                           {notifications.length === 0 ? (
@@ -299,20 +403,24 @@ export default function Navbar() {
                           ) : (
                             notifications.map((notif) => {
                               const isRead = (notif as any).is_read ?? notif.read;
-                              const notifText = notif.message || notif.body;
+                              const notifText = (notif as any).message || (notif as any).body;
                               return (
-                                <button
+                                <div
                                   key={notif.id}
-                                  onClick={() => handleNotifClick(notif)}
                                   className={`w-full text-left p-4 border-b border-line last:border-0 transition-colors hover:bg-paper-200 ${
                                     !isRead ? 'bg-accent-50/50' : ''
                                   }`}
                                 >
                                   <div className="flex items-start gap-2">
+                                    <input type="checkbox" checked={selectedNotifIds.includes(notif.id)} onClick={(e) => e.stopPropagation()} onChange={() => setSelectedNotifIds((prev) => prev.includes(notif.id) ? prev.filter((id) => id !== notif.id) : [...prev, notif.id])} className="mt-1 shrink-0 accent-ink cursor-pointer" />
                                     {!isRead && (
                                       <span className="w-2 h-2 bg-accent rounded-full mt-1.5 flex-shrink-0" />
                                     )}
-                                    <div className={isRead ? 'pl-4' : ''}>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleNotifClick(notif)}
+                                      className="flex-1 min-w-0 text-left"
+                                    >
                                       <p className="text-sm font-medium text-ink">{notif.title}</p>
                                       {notifText && (
                                         <p className="text-xs text-ink-400 mt-0.5 line-clamp-2">
@@ -320,16 +428,24 @@ export default function Navbar() {
                                         </p>
                                       )}
                                       <p className="text-xs text-ink-300 mt-1">
-                                        {new Date(notif.created_at).toLocaleString('en-US', {
+                                        {new Date(notif.created_at as any).toLocaleString('en-US', {
                                           month: 'short',
                                           day: 'numeric',
                                           hour: 'numeric',
                                           minute: '2-digit',
                                         })}
                                       </p>
-                                    </div>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => { e.stopPropagation(); handleDeleteNotif(notif.id); }}
+                                      aria-label={`Delete notification: ${notif.title}`}
+                                      className="ml-1 flex-shrink-0 text-xs text-red-500 hover:text-red-700 px-2 py-1 rounded hover:bg-red-50 transition-colors"
+                                    >
+                                      Delete
+                                    </button>
                                   </div>
-                                </button>
+                                </div>
                               );
                             })
                           )}
@@ -537,6 +653,30 @@ export default function Navbar() {
                 </Link>
               </>
             )}
+          </div>
+        </div>
+      )}
+      {readerOpen && readerNotif && (
+        <div className="fixed inset-0 bg-black/50 z-[60] flex items-center justify-center p-4" onClick={() => setReaderOpen(false)}>
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-lg font-bold text-gray-900">{readerNotif.title}</h2>
+            <p className="text-sm text-gray-700 whitespace-pre-wrap">{String((readerNotif as any).message || (readerNotif as any).body || '')}</p>
+            <p className="text-xs text-gray-500">
+              {new Date(readerNotif.created_at as any).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+            </p>
+            <div className="flex gap-3 justify-between items-center">
+              <button
+                type="button"
+                onClick={() => { if (readerNotif) handleDeleteNotif(readerNotif.id); }}
+                className="px-4 py-2 text-sm border border-red-200 text-red-600 rounded hover:bg-red-50"
+              >
+                Delete
+              </button>
+              <div className="flex gap-3">
+                <button onClick={() => setReaderOpen(false)} className="px-4 py-2 text-sm border rounded hover:bg-gray-50">Close</button>
+                <button onClick={() => { setReaderOpen(false); navigate('/artist-dashboard'); }} className="px-4 py-2 text-sm bg-amber-600 text-white rounded hover:bg-amber-700">Go to Dashboard</button>
+              </div>
+            </div>
           </div>
         </div>
       )}

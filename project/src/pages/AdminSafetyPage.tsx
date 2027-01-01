@@ -78,7 +78,12 @@ export const AdminSafetyPage: React.FC = () => {
   const [completedTodayCount, setCompletedTodayCount] = useState<number>(0);
   const activeEmergenciesCount = alerts.filter((a) => a.status !== 'resolved').length;
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [broadcastOpen, setBroadcastOpen] = useState<boolean>(false);
+  const [broadcastAudience, setBroadcastAudience] = useState<'booked' | 'all_talent' | 'all_users'>('booked');
+  const [broadcastTitle, setBroadcastTitle] = useState<string>('');
+  const [broadcastMessage, setBroadcastMessage] = useState<string>('');
+  const [broadcastSending, setBroadcastSending] = useState<boolean>(false);
+  const [broadcastCount, setBroadcastCount] = useState<number | null>(null);  const [updatingId, setUpdatingId] = useState<string | null>(null);
   const { session } = useAuth();
   const [resolveOutcome, setResolveOutcome] = useState<{ open: boolean; alertId?: string }>({ open: false });
 
@@ -87,9 +92,9 @@ export const AdminSafetyPage: React.FC = () => {
     try {
       const { data, error } = await supabase
         .from('bookings')
-        .select('id, status, arrived_at, completed_at, event_title, artist_id, host_id')
-        .or('arrived_at.not.is.null,completed_at.not.is.null')
-        .order('arrived_at', { ascending: false });
+        .select('id, status, is_arrival_verified, arrival_verified_at, completed_at, checkout_lat, checkout_lng, event_name, event_date, location, artist_id, host_id')
+        .or('arrival_verified_at.not.is.null,is_arrival_verified.eq.true,completed_at.not.is.null,status.in.(checked_in,pending_checkout_approval,completed)')
+        .order('arrival_verified_at', { ascending: false, nullsFirst: false });
 
       if (error) throw error;
 
@@ -108,23 +113,30 @@ export const AdminSafetyPage: React.FC = () => {
         const formattedLogs: BookingActivity[] = (data || []).map((b: any) => ({
           id: b.id,
           status: b.status,
-          arrived_at: b.arrived_at,
+          arrived_at: b.arrival_verified_at,
           completed_at: b.completed_at,
-          event_title: b.event_title || 'Event Booking',
+          event_title: b.event_name || 'Event Booking',
           artist_name: profileMap.get(b.artist_id)?.full_name || 'Talent Provider',
           host_name: profileMap.get(b.host_id)?.full_name || 'Event Host',
         }));
 
         setLogs(formattedLogs);
 
-        const today = new Date().toISOString().split('T')[0];
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' });
 
-        const activeToday = formattedLogs.filter(
-          (item) => item.arrived_at && item.arrived_at.startsWith(today) && !item.completed_at
+        const activeToday = (data || []).filter(
+          (b: any) =>
+            (b.status === 'checked_in' || b.is_arrival_verified) &&
+            b.status !== 'pending_checkout_approval' &&
+            b.status !== 'completed' &&
+            !b.completed_at &&
+            (b.arrival_verified_at || '').startsWith(today)
         ).length;
 
-        const completedToday = formattedLogs.filter(
-          (item) => item.completed_at && item.completed_at.startsWith(today)
+        const completedToday = (data || []).filter(
+          (b: any) =>
+            (b.status === 'pending_checkout_approval' || b.status === 'completed' || Boolean(b.completed_at)) &&
+            ((b.completed_at || b.arrival_verified_at || '').startsWith(today))
         ).length;
 
         setActiveCheckInsCount(activeToday);
@@ -193,10 +205,83 @@ export const AdminSafetyPage: React.FC = () => {
     }
   }, []);
 
+  const [sentAdvisories, setSentAdvisories] = useState<any[]>([]);
+
+  const fetchSentAdvisories = useCallback(async () => {
+    try {
+      const { data, error } = await supabase.from('notifications').select('id,user_id,type,title,message,link,created_at');
+      if (error) throw error;
+      const grouped = new Map<string, any>();
+      (data || []).forEach((n: any) => {
+        const isAdvisory = !n.conversation_id && !n.booking_id && (!n.link || n.link === '/artist-dashboard');
+        if (!isAdvisory) return;
+        const minute = new Date(n.created_at).toISOString().slice(0, 16);
+        const key = `${n.title}||${n.message}||${minute}`;
+        if (!grouped.has(key)) {
+          grouped.set(key, {
+            title: n.title,
+            message: n.message,
+            recipient_count: 0,
+            created_at: n.created_at,
+          });
+        }
+        grouped.get(key).recipient_count += 1;
+      });
+      setSentAdvisories(Array.from(grouped.values()).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()));
+    } catch (err) {
+      console.error('Error fetching sent advisories:', err);
+    }
+  }, []);
+
+  const handleSendAdvisory = async () => {
+    if (!broadcastTitle.trim() || !broadcastMessage.trim()) {
+      alert('Title and message are required.');
+      return;
+    }
+    setBroadcastSending(true);
+    try {
+      const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' });
+      let recipients: string[] = [];
+      if (broadcastAudience === 'booked') {
+        const { data } = await supabase.from('bookings').select('artist_id').eq('event_date', today);
+        recipients = Array.from(new Set((data || []).map((b: any) => b.artist_id).filter(Boolean)));
+      } else if (broadcastAudience === 'all_talent') {
+        const { data } = await supabase.from('profiles').select('id').in('role', ['artist', 'producer', 'talent']);
+        recipients = (data || []).map((p: any) => p.id).filter(Boolean);
+      } else {
+        const { data } = await supabase.from('profiles').select('id');
+        recipients = (data || []).map((p: any) => p.id).filter((id: string) => id !== (session?.user?.id ?? ''));
+      }
+      const rows = recipients.map((uid: string) => ({
+        user_id: uid,
+        type: 'booking',
+        title: broadcastTitle.trim(),
+        message: broadcastMessage.trim(),
+        link: '/artist-dashboard',
+        read: false,
+        is_read: false,
+      }));
+      if (rows.length > 0) {
+        const { error } = await supabase.from('notifications').insert(rows);
+        if (error) throw error;
+      }
+      setBroadcastCount(rows.length);
+      setBroadcastTitle('');
+      setBroadcastMessage('');
+      fetchSentAdvisories();
+      setBroadcastOpen(false);
+    } catch (err: any) {
+      alert(`Failed to send advisory: ${err?.message ?? 'Unknown error'}`);
+    } finally {
+      setBroadcastSending(false);
+    }
+  };
+
   useEffect(() => {
     fetchSafetyData();
     fetchAlerts();
-    // Mount-only refresh; both functions fetch the latest state.
+    fetchSentAdvisories();
+    // Mount-only refresh; all functions fetch the latest state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -383,7 +468,8 @@ export const AdminSafetyPage: React.FC = () => {
   const filteredLogs = (logs || []).filter((log: any) => !searchQuery || JSON.stringify(log).toLowerCase().includes(searchQuery.toLowerCase()));
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <>
+      <div className="p-6 max-w-7xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex justify-between items-center">
         <div>
@@ -400,7 +486,7 @@ export const AdminSafetyPage: React.FC = () => {
           >
             {loading ? 'REFRESHING...' : 'REFRESH'}
           </button>
-          <button className="px-4 py-2 bg-amber-600 text-white rounded hover:bg-amber-700 text-sm font-medium transition">
+          <button onClick={() => { setBroadcastCount(null); setBroadcastOpen(true); }} className="px-4 py-2 bg-amber-600 text-white rounded hover:bg-amber-700 text-sm font-medium transition">
             BROADCAST ADVISORY
           </button>
         </div>
@@ -493,6 +579,38 @@ export const AdminSafetyPage: React.FC = () => {
               })}
             </tbody>
           </table>
+        )}
+      </div>
+
+      {/* Sent Advisories */}
+      <div className="border rounded-lg bg-white shadow-sm overflow-hidden">
+        <div className="p-4 border-b bg-gray-50 flex justify-between items-center">
+          <h2 className="text-sm font-bold text-gray-700 tracking-wider uppercase">
+            Sent Advisories
+          </h2>
+          <span className="text-xs text-gray-500 font-semibold">
+            {sentAdvisories.length} GROUP{sentAdvisories.length === 1 ? '' : 'S'}
+          </span>
+        </div>
+        {sentAdvisories.length === 0 ? (
+          <div className="p-8 text-center text-gray-400 text-sm">No advisories have been sent yet.</div>
+        ) : (
+          <div className="divide-y">
+            {sentAdvisories.map((adv, i) => (
+              <div key={`${adv.created_at}-${i}`} className="p-4 space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-sm font-semibold text-gray-900">{adv.title}</p>
+                  <span className="text-xs text-gray-500 shrink-0">
+                    {new Date(adv.created_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                  </span>
+                </div>
+                <p className="text-sm text-gray-700 whitespace-pre-wrap">{adv.message}</p>
+                <p className="text-xs text-gray-500">
+                  Recipient(s): {adv.recipient_count}
+                </p>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
@@ -861,6 +979,37 @@ export const AdminSafetyPage: React.FC = () => {
         )}
       </div>
     </div>
+    {broadcastOpen && (
+      <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setBroadcastOpen(false)}>
+        <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+          <h2 className="text-lg font-bold text-gray-900">Broadcast Advisory</h2>
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Audience</label>
+            <select value={broadcastAudience} onChange={(e) => setBroadcastAudience(e.target.value as any)} className="w-full px-3 py-2 border rounded-md text-sm">
+              <option value="booked">Booked Talent Today</option>
+              <option value="all_talent">All Talent Providers</option>
+              <option value="all_users">All Users</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Title</label>
+            <input value={broadcastTitle} onChange={(e) => setBroadcastTitle(e.target.value)} className="w-full px-3 py-2 border rounded-md text-sm" required />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Message</label>
+            <textarea value={broadcastMessage} onChange={(e) => setBroadcastMessage(e.target.value)} rows={4} className="w-full px-3 py-2 border rounded-md text-sm" required />
+          </div>
+          {broadcastCount !== null && <p className="text-xs text-emerald-600 font-semibold">Sent to {broadcastCount} recipient(s).</p>}
+          <div className="flex gap-3 justify-end">
+            <button onClick={() => setBroadcastOpen(false)} className="px-4 py-2 text-sm border rounded hover:bg-gray-50">Cancel</button>
+            <button onClick={handleSendAdvisory} disabled={broadcastSending} className="px-4 py-2 text-sm bg-amber-600 text-white rounded hover:bg-amber-700 disabled:opacity-50">
+              {broadcastSending ? 'Sending...' : 'Send Advisory'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 };
 
