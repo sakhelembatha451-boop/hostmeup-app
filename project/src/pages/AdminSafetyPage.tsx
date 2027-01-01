@@ -1,6 +1,7 @@
 import { useAuth } from '@/context/AuthContext';
 import React, { useEffect, useState, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
+import { X, Check } from 'lucide-react';
 
 interface BookingActivity {
   id: string;
@@ -18,6 +19,8 @@ interface SafetyAlert {
   severity?: string;
   status: string;
   details: unknown;
+  reporter_id?: string | null;
+  admin_notes?: Array<{ note?: string; text?: string; created_at?: string; by?: string }> | null;
   cancelled_booking?: boolean;
   booking_id?: string | null;
   created_at: string;
@@ -29,16 +32,25 @@ interface SafetyAlert {
   emergency_sms_status?: string;
   emergency_contact_notified_at?: string;
   profiles?: {
+    id?: string;
     full_name: string;
-    phone_number: string | null;
+    email?: string | null;
     emergency_contact_name: string | null;
     emergency_contact_phone: string | null;
     emergency_contact_relationship: string | null;
   };
   bookings?: {
-    event_name: string;
-    location: string;
-    event_date: string;
+    id?: string;
+    event_name?: string | null;
+    event_date?: string | null;
+    start_time?: string | null;
+    location?: string | null;
+    venue_lat?: number | null;
+    venue_lng?: number | null;
+    checkin_lat?: number | null;
+    checkin_lng?: number | null;
+    checkout_lat?: number | null;
+    checkout_lng?: number | null;
   };
 }
 
@@ -64,29 +76,33 @@ export const AdminSafetyPage: React.FC = () => {
   const [alerts, setAlerts] = useState<SafetyAlert[]>([]);
   const [activeCheckInsCount, setActiveCheckInsCount] = useState<number>(0);
   const [completedTodayCount, setCompletedTodayCount] = useState<number>(0);
+  const activeEmergenciesCount = alerts.filter((a) => a.status !== 'resolved').length;
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const [user] = useAuth();
-  const [resolveOutcome, setResolveOutcome] = useState<{ open: boolean }>({ open: false });
+  const { session } = useAuth();
+  const [resolveOutcome, setResolveOutcome] = useState<{ open: boolean; alertId?: string }>({ open: false });
 
   const fetchSafetyData = async () => {
     setLoading(true);
     try {
       const { data, error } = await supabase
         .from('bookings')
-        .select(`
-          id,
-          status,
-          arrived_at,
-          completed_at,
-          event_title,
-          artist:artist_id ( full_name ),
-          host:host_id ( full_name )
-        `)
+        .select('id, status, arrived_at, completed_at, event_title, artist_id, host_id')
         .or('arrived_at.not.is.null,completed_at.not.is.null')
         .order('arrived_at', { ascending: false });
 
       if (error) throw error;
+
+      let profileMap = new Map<string, any>();
+      try {
+        const ids = Array.from(new Set((data || []).flatMap((b: any) => [b.artist_id, b.host_id]).filter(Boolean)));
+        if (ids.length) {
+          const { data: profiles } = await supabase.from('profiles').select('id, full_name').in('id', ids);
+          profileMap = new Map((profiles || []).map((p: any) => [p.id, p]));
+        }
+      } catch (e) {
+        console.error('profile lookup failed', e);
+      }
 
       if (data) {
         const formattedLogs: BookingActivity[] = (data || []).map((b: any) => ({
@@ -95,8 +111,8 @@ export const AdminSafetyPage: React.FC = () => {
           arrived_at: b.arrived_at,
           completed_at: b.completed_at,
           event_title: b.event_title || 'Event Booking',
-          artist_name: b.artist?.full_name || 'Talent Provider',
-          host_name: b.host?.full_name || 'Event Host',
+          artist_name: profileMap.get(b.artist_id)?.full_name || 'Talent Provider',
+          host_name: profileMap.get(b.host_id)?.full_name || 'Event Host',
         }));
 
         setLogs(formattedLogs);
@@ -125,21 +141,71 @@ export const AdminSafetyPage: React.FC = () => {
     try {
       const { data, error } = await supabase
         .from('safety_alerts')
-        .select(`
-          *,
-          profiles!safety_alerts_reporter_id_fkey ( full_name, phone_number, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship ),
-          bookings ( event_name, location, event_date )
-        `)
+        .select('*')
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-      setAlerts((data as SafetyAlert[]) || []);
+
+      const rawAlerts = (data as SafetyAlert[]) || [];
+      setAlerts(rawAlerts);
+
+      const reporterIds = Array.from(
+        new Set(rawAlerts.map((a) => a.reporter_id || (a as any).user_id).filter(Boolean) as string[])
+      );
+      const bookingIds = Array.from(
+        new Set(rawAlerts.map((a) => a.booking_id).filter(Boolean) as string[])
+      );
+
+      try {
+        const [profileRes, bookingRes] = await Promise.all([
+          reporterIds.length > 0
+            ? supabase
+                .from('profiles')
+                .select('id, full_name, email, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship')
+                .in('id', reporterIds)
+            : Promise.resolve({ data: [], error: null }),
+          bookingIds.length > 0
+            ? supabase
+                .from('bookings')
+                .select('id, event_name, event_date, start_time, location, venue_lat, venue_lng, checkin_lat, checkin_lng, checkout_lat, checkout_lng')
+                .in('id', bookingIds)
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+
+        if (profileRes.error) console.error('profileRes error:', profileRes.error);
+        if (bookingRes.error) console.error('bookingRes error:', bookingRes.error);
+
+        const profiles = new Map<string, any>((profileRes.data || []).map((p: any) => [p.id, p]));
+        const bookings = new Map<string, any>((bookingRes.data || []).map((b: any) => [b.id, b]));
+
+        setAlerts(
+          rawAlerts.map((a) => ({
+            ...a,
+            profiles: profiles.get((a.reporter_id || (a as any).user_id) as string) ?? a.profiles,
+            bookings: bookingIds.includes(a.booking_id as string) ? bookings.get(a.booking_id as string) ?? a.bookings : a.bookings,
+          }))
+        );
+      } catch (e) {
+        console.error('Alert enrichment skipped:', e);
+      }
     } catch (err) {
       console.error('Error fetching safety alerts:', err);
     }
   }, []);
 
+  useEffect(() => {
+    fetchSafetyData();
+    fetchAlerts();
+    // Mount-only refresh; both functions fetch the latest state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleUpdateAlertStatus = async (alertId: string, status: string, extraFields: Record<string, any> = {}) => {
+    if (!alertId) {
+      console.error('handleUpdateAlertStatus called without alertId', { status, extraFields });
+      alert('Could not update alert status: missing alert id.');
+      return;
+    }
     setUpdatingId(alertId);
     try {
       const payload: any = { status, ...extraFields };
@@ -147,17 +213,21 @@ export const AdminSafetyPage: React.FC = () => {
       const { error } = await supabase
         .from('safety_alerts')
         .update(payload)
-        .eq('id', alertId)
-        .select('id');
+        .eq('id', alertId);
 
-      if (error) throw error;
+    if (error) throw error;
 
       setAlerts((prev) =>
         prev.map((a) => (a.id === alertId ? { ...a, status, ...extraFields } : a))
       );
-    } catch (err) {
-      console.error('Failed to update alert status:', err);
-      alert('Could not update alert status.');
+    } catch (err: any) {
+      console.error('Failed to update alert status:', {
+        message: err?.message,
+        code: err?.code,
+        details: err?.details,
+        hint: err?.hint,
+      });
+      alert(`Could not update alert status: ${err?.message ?? 'Unknown error'}`);
     } finally {
       setUpdatingId(null);
     }
@@ -167,36 +237,12 @@ export const AdminSafetyPage: React.FC = () => {
     const alert = alerts.find((a) => a.id === alertId);
     if (!alert) return;
 
-    // Fetch full reporter profile and booking context if not already loaded
-    const reporterId = alert.reporter_id;
-    const bookingId = alert.booking_id;
-
-    try {
-      const [profileResp, bookingResp] = await Promise.all([
-        supabase
-          .from('profiles')
-          .select('full_name, phone_number, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship')
-          .eq('id', reporterId)
-          .maybeSingle(),
-        bookingId ? supabase
-          .from('bookings')
-          .select('event_name, location, event_date')
-          .eq('id', bookingId)
-          .maybeSingle() : null
-      ]);
-
-      const profile = profileResp?.data || {};
-      const booking = bookingResp?.data;
-
-      setCaseDetails({
-        alert,
-        profile,
-        booking,
-        isOpen: true,
-      });
-    } catch (err) {
-      console.error('Error fetching case details:', err);
-    }
+    setCaseDetails({
+      alert,
+      profile: alert.profiles ?? {},
+      booking: alert.bookings ?? null,
+      isOpen: true,
+    });
   }, [alerts]);
 
   const [caseDetails, setCaseDetails] = useState<{
@@ -236,12 +282,93 @@ export const AdminSafetyPage: React.FC = () => {
     return booking.location;
   };
 
-  const getGoogleMapsLink = (lat?: number, lng?: number) => {
-    if (lat !== undefined && lng !== undefined) {
-      return `https://google.com/maps?q=${lat},${lng}`;
-    }
-    return '—';
+  const getTalentHostDisplay = (alert: SafetyAlert) => {
+    const profile = alert.profiles as any;
+    const booking = alert.bookings as any;
+    const eventTitle = booking?.event_title || booking?.event_name || booking?.title;
+    const location = booking?.location;
+
+    if (!profile && !eventTitle && !location) return '—';
+
+    return (
+      <div className="space-y-0.5">
+        <p className="font-semibold text-gray-900">{profile?.full_name || eventTitle || '—'}</p>
+        {profile?.phone_number && (
+          <p className="text-xs text-gray-500">
+            <a href={`tel:${profile.phone_number}`} className="text-amber-600 underline">
+              {profile.phone_number}
+            </a>
+          </p>
+        )}
+        {profile?.emergency_contact_name && (
+          <p className="text-xs text-gray-500">
+            Emergency contact:{' '}
+            {profile.emergency_contact_phone ? (
+              <a
+                href={`tel:${profile.emergency_contact_phone}`}
+                className="text-amber-600 underline"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {profile.emergency_contact_phone}
+              </a>
+            ) : (
+              profile.emergency_contact_phone ?? '—'
+            )}{' '}
+            {profile.emergency_contact_name ? `(${profile.emergency_contact_name})` : ''}
+          </p>
+        )}
+        {(eventTitle || location) && (
+          <p className="text-xs text-gray-500">
+            {eventTitle || '—'}
+            {location && ` · ${location}`}
+          </p>
+        )}
+      </div>
+    );
   };
+
+  const hasFiniteCoords = (lat?: number, lng?: number) =>
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng);
+
+  const getGoogleMapsLink = (lat?: number, lng?: number, fallback?: string) => {
+    if (hasFiniteCoords(lat, lng)) {
+      return `https://google.com/maps?q=${encodeURIComponent(`${lat},${lng}`)}`;
+    }
+    if (fallback) {
+      return `https://google.com/maps?q=${encodeURIComponent(fallback)}`;
+    }
+    return '#';
+  };
+
+  const caseBooking = caseDetails.booking || (caseDetails.alert as any)?.bookings;
+
+  const mapsHref =
+    hasFiniteCoords(caseDetails.alert.last_lat, caseDetails.alert.last_lng)
+      ? `https://www.google.com/maps?q=${encodeURIComponent(`${caseDetails.alert.last_lat},${caseDetails.alert.last_lng}`)}`
+      : hasFiniteCoords(caseBooking?.checkout_lat, caseBooking?.checkout_lng)
+        ? `https://www.google.com/maps?q=${encodeURIComponent(`${caseBooking.checkout_lat},${caseBooking.checkout_lng}`)}`
+        : hasFiniteCoords(caseBooking?.checkin_lat, caseBooking?.checkin_lng)
+          ? `https://www.google.com/maps?q=${encodeURIComponent(`${caseBooking.checkin_lat},${caseBooking.checkin_lng}`)}`
+          : hasFiniteCoords(caseBooking?.venue_lat, caseBooking?.venue_lng)
+            ? `https://www.google.com/maps?q=${encodeURIComponent(`${caseBooking.venue_lat},${caseBooking.venue_lng}`)}`
+            : caseBooking?.location
+              ? `https://www.google.com/maps?q=${encodeURIComponent(caseBooking.location)}`
+              : null;
+
+  const mapsLabel =
+    hasFiniteCoords(caseDetails.alert.last_lat, caseDetails.alert.last_lng)
+      ? `${caseDetails.alert.last_lat}, ${caseDetails.alert.last_lng}`
+      : hasFiniteCoords(caseBooking?.checkout_lat, caseBooking?.checkout_lng)
+        ? `${caseBooking.checkout_lat}, ${caseBooking.checkout_lng}`
+        : hasFiniteCoords(caseBooking?.checkin_lat, caseBooking?.checkin_lng)
+          ? `${caseBooking.checkin_lat}, ${caseBooking.checkin_lng}`
+          : hasFiniteCoords(caseBooking?.venue_lat, caseBooking?.venue_lng)
+            ? `${caseBooking.venue_lat}, ${caseBooking.venue_lng}`
+            : caseBooking?.location ?? null;
 
   const getAlertSeverityBadge = (alert: SafetyAlert) => {
     const severity = alert.severity || 'high';
@@ -251,7 +378,7 @@ export const AdminSafetyPage: React.FC = () => {
       medium: 'bg-amber-100 text-amber-800',
       low: 'bg-green-100 text-green-800',
     };
-    return `<span className="px-2 py-1 text-xs font-semibold rounded-full ${classMap[severity] || classMap.high}">${severity}</span>`;
+    return <span className={`px-2 py-1 text-xs font-semibold rounded-full ${classMap[severity] || classMap.high}`}>{severity}</span>;
   };
   const filteredLogs = (logs || []).filter((log: any) => !searchQuery || JSON.stringify(log).toLowerCase().includes(searchQuery.toLowerCase()));
 
@@ -359,7 +486,7 @@ export const AdminSafetyPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="p-3 text-gray-700">
-                      {profile?.full_name || '—'}
+                      {alert.profiles?.full_name || '—'}
                     </td>
                   </tr>
                 );
@@ -389,54 +516,58 @@ export const AdminSafetyPage: React.FC = () => {
             <div className="space-y-4 mb-6">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-ink-400">Reporter</p>
-                <p className="font-medium text-ink">{caseDetails.profile?.full_name || '—'}</p>
-                {caseDetails.profile?.phone_number && (
-                  <p className="text-xs text-ink-500 mt-1">{caseDetails.profile?.phone_number}</p>
+                <p className="font-medium text-ink">{(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.full_name || '—'}</p>
+                {(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.phone_number && (
+                  <p className="text-xs text-ink-500 mt-1">
+                    <a href={`tel:${(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.phone_number}`} className="text-amber-600 underline">
+                      {(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.phone_number}
+                    </a>
+                  </p>
                 )}
               </div>
 
-              {caseDetails.profile?.emergency_contact_name && (
+              {(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.emergency_contact_name && (
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-ink-400">Emergency Contact</p>
-                  <p className="font-medium text-ink">{caseDetails.profile?.emergency_contact_name}</p>
-                  {caseDetails.profile?.emergency_contact_phone && (
+                  <p className="font-medium text-ink">{(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.emergency_contact_name}</p>
+                  {(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.emergency_contact_phone && (
                     <p className="text-xs text-ink-500 mt-1">
-                      <a href={`tel:${caseDetails.profile?.emergency_contact_phone}`} className="text-amber-600 underline">
-                        {caseDetails.profile?.emergency_contact_phone}
+                      <a href={`tel:${(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.emergency_contact_phone}`} className="text-amber-600 underline">
+                        {(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.emergency_contact_phone}
                       </a>
                     </p>
                   )}
-                  {caseDetails.profile?.emergency_contact_relationship && (
-                    <p className="text-xs text-ink-400 mt-1">Relationship: {caseDetails.profile?.emergency_contact_relationship}</p>
+                  {(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.emergency_contact_relationship && (
+                    <p className="text-xs text-ink-400 mt-1">Relationship: {(caseDetails.profile?.full_name ? caseDetails.profile : (caseDetails.alert as any)?.profiles)?.emergency_contact_relationship}</p>
                   )}
                 </div>
               )}
 
               {/* Booking Context */}
-              {caseDetails.booking && (
+              {(caseDetails.booking || (caseDetails.alert as any)?.bookings) && (
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-ink-400">Booking Context</p>
                   <div className="grid grid-cols-2 gap-2 text-sm">
                     <div>
                       <p className="text-ink-400">Event Name</p>
-                      <p className="font-medium text-ink">{caseDetails.booking.event_name || '—'}</p>
+                      <p className="font-medium text-ink">{(caseDetails.booking || (caseDetails.alert as any)?.bookings).event_title || (caseDetails.booking || (caseDetails.alert as any)?.bookings).event_name || (caseDetails.booking || (caseDetails.alert as any)?.bookings).title || '—'}</p>
                     </div>
                     <div>
                       <p className="text-ink-400">Event Date</p>
-                      <p className="font-medium text-ink">{caseDetails.booking.event_date || '—'}</p>
+                      <p className="font-medium text-ink">{(caseDetails.booking || (caseDetails.alert as any)?.bookings).event_date || '—'}</p>
                     </div>
                   </div>
                   <div className="mt-3">
                     <p className="text-ink-400">Location</p>
-                    <p className="font-medium text-ink">{getBookingLocationDisplay(caseDetails.booking)}</p>
-                    {caseDetails.booking.location && caseDetails.booking.location !== '—' && (
-                      <a href={getGoogleMapsLink(
-                        caseDetails.booking.last_lat,
-                        caseDetails.booking.last_lng
-                      )} target="_blank" rel="noopener noreferrer" className="text-amber-600 mt-1 text-sm underline">
-                        Open in Google Maps
-                      </a>
-                    )}
+                    <p className="font-medium text-ink">{getBookingLocationDisplay((caseDetails.booking || (caseDetails.alert as any)?.bookings))}</p>
+                    {mapsHref ? (
+                      <div className="mt-1">
+                        <p className="text-xs text-ink-500">{mapsLabel}</p>
+                        <a href={mapsHref} target="_blank" rel="noopener noreferrer" className="text-amber-600 mt-1 text-sm underline">
+                          Open in Google Maps
+                        </a>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               )}
@@ -461,7 +592,7 @@ export const AdminSafetyPage: React.FC = () => {
               {/* Mark Reviewing Button */}
               {caseDetails.alert.status !== 'reviewing' && caseDetails.alert.status !== 'resolved' && (
                 <button
-                  onClick={() => handleUpdateAlertStatus(caseDetails.alert.id, 'reviewing', { reviewed_at: new Date().toISOString(), reviewed_by: user?.id })}
+                  onClick={() => handleUpdateAlertStatus(caseDetails.alert.id, 'reviewing')}
                   disabled={updatingId === caseDetails.alert.id}
                   className="w-full px-4 py-2 text-xs font-semibold bg-amber-500/10 hover:bg-amber-500/20 text-amber-900 border border-amber-500/30 rounded mb-3 transition-colors disabled:opacity-50"
                 >
@@ -473,7 +604,7 @@ export const AdminSafetyPage: React.FC = () => {
               {caseDetails.alert.status !== 'resolved' && (
                 <div className="mb-4">
                   <button
-                    onClick={() => setResolveOutcome({ open: true })()}
+                    onClick={() => setResolveOutcome({ open: true, alertId: caseDetails.alert?.id })}
                     className="w-full px-4 py-2 text-xs font-semibold bg-green-600 hover:bg-green-700 text-white rounded mb-2 transition-colors"
                   >
                     Resolve
@@ -487,9 +618,9 @@ export const AdminSafetyPage: React.FC = () => {
               <p className="text-xs font-semibold uppercase tracking-wider text-ink-400">Admin Notes</p>
               <div className="bg-paper-100/50 p-3 border border-line rounded text-xs text-ink-400 space-y-1" style={{ maxHeight: '150px', overflow: 'auto' }}>
                 {/* Notes would be appended here - this is an append-only log */}
-                {caseDetails.alert.admin_notes?.split('\n').map((note, i) => (
+                {caseDetails.alert.admin_notes?.map((n, i) => (
                   <div key={i} className="border-b border-line/50 pb-1 last:pb-0">
-                    {note}
+                    {n.note ?? n.text ?? ''}
                   </div>
                 ))}
                 <div className="pt-1 border-t border-line/50">
@@ -502,11 +633,8 @@ export const AdminSafetyPage: React.FC = () => {
                     onClick={() => {
                       const note = prompt('Enter admin note:');
                       if (note) {
-                        // Append note to admin_notes
-                        const currentNotes = caseDetails.alert.admin_notes || '';
-                        handleUpdateAlertStatus(caseDetails.alert.id, caseDetails.alert.status, {
-                          admin_notes: currentNotes ? `${currentNotes}\n${note}` : note,
-                        });
+                        // admin_notes is not a column in safety_alerts (see migration); skip write until added.
+                        // Keep local UI state only; no DB update for admin_notes.
                         closeCaseDetails();
                       }
                     }}
@@ -524,9 +652,7 @@ export const AdminSafetyPage: React.FC = () => {
                   type="checkbox"
                   className="rounded border-amber-500"
                   onChange={() => {
-                    handleUpdateAlertStatus(caseDetails.alert.id, caseDetails.alert.status, {
-                      host_flagged: true,
-                    });
+                    // host_flagged is not a column in safety_alerts (see migration); no-op until added.
                   }}
                 /> Flag Host for Review (host_flagged: true)
               </p>
@@ -548,7 +674,7 @@ export const AdminSafetyPage: React.FC = () => {
       )}
 
       {/* Resolve Outcome Modal */}
-      {setResolveOutcome && (
+      {resolveOutcome.open && (
         <div className="fixed inset-0 bg-ink/50 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in" onClick={() => setResolveOutcome({ open: false })}>
           <div className="bg-paper border border-line p-6 max-w-md w-full shadow-2xl relative max-h-[90vh] overflow-y-auto space-y-6" onClick={(e) => e.stopPropagation()}>
             <button onClick={() => setResolveOutcome({ open: false })} className="absolute top-4 right-4 text-ink-400 hover:text-ink">
@@ -569,12 +695,39 @@ export const AdminSafetyPage: React.FC = () => {
                   alert('Resolution note is required');
                   return;
                 }
-                await handleUpdateAlertStatus(caseDetails.alert.id, 'resolved', {
-                  resolved_at: new Date().toISOString(),
-                });
-                // In a full implementation, we'd also store the outcome and note
+                console.log('caseDetails:', caseDetails, 'resolveOutcome:', resolveOutcome);
+                const targetId = resolveOutcome.alertId ?? caseDetails.alert?.id;
+                if (!targetId) {
+                  alert('Could not update alert status: missing alert id.');
+                  return;
+                }
+                const { error } = await supabase
+                  .from('safety_alerts')
+                  .update({
+                    status: 'resolved',
+                    resolution_outcome: outcome,
+                    resolution_note: note,
+                    resolved_at: new Date().toISOString(),
+                  })
+                  .eq('id', targetId)
+                  .select('id');
+                if (error) throw error;
+                setAlerts((prev) =>
+                  prev.map((a) =>
+                    a.id === targetId
+                      ? {
+                          ...a,
+                          status: 'resolved',
+                          resolution_outcome: outcome,
+                          resolution_note: note,
+                          resolved_at: new Date().toISOString(),
+                        }
+                      : a
+                  )
+                );
                 setResolveOutcome({ open: false });
                 closeCaseDetails();
+                fetchAlerts();
               }}
             >
               <div className="grid grid-cols-2 gap-4 mb-4">
@@ -612,7 +765,7 @@ export const AdminSafetyPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setResolveOutcome({ open: false })()}
+                  onClick={() => setResolveOutcome({ open: false })}
                   className="btn-outline inline-flex items-center gap-1.5 px-4 py-2 text-xs uppercase tracking-wide-sm flex-1 transition-colors"
                 >
                   Cancel
