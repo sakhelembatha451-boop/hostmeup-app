@@ -20,6 +20,10 @@ const PROTECTED_FILES = [
   'project/supabase/migrations/20261230201000_add_payout_requests.sql',
   'project/supabase/migrations/20261231110500_add_payout_notifications.sql',
   'project/src/pages/ArtistProfilePage.tsx',
+  'project/src/pages/AdminSafetyPage.tsx',
+  'project/src/components/Navbar.tsx',
+  'project/supabase/migrations/20261231191500_add_safety_alerts.sql',
+  'project/supabase/functions/notify-emergency-contact/index.ts',
 ];
 
 const allowed = (process.env.ALLOW_EDIT || '')
